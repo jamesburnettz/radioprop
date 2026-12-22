@@ -55,6 +55,7 @@ RadioProp stands on the work of others:
 - [Download](#download)
 - [Quick start](#quick-start)
 - [Controls](#controls)
+- [Downloading terrain](#downloading-terrain)
 - [Using your own terrain](#using-your-own-terrain)
 - [How it works](#how-it-works)
 - [Licensing and responsible use](#licensing-and-responsible-use)
@@ -79,6 +80,8 @@ RadioProp stands on the work of others:
 - Antenna height, coax type and length, connectors, body and vehicle loss.
 
 **Terrain and environment**
+- **Download terrain in the app** by **ZIP code** or GPS coordinates: free USGS data
+  for the US, plus Canada and Mexico at standard detail.
 - Load your own **USGS GeoTIFF** or **SRTM `.hgt`** tiles, several at once across
   tile edges. The whole tile loads with every elevation sample (every 34 ft for
   a 1/3 arc-second tile), and calculations use all of them.
@@ -148,8 +151,8 @@ applications menu and can be started with `radioprop`.
 
 ## Quick start
 
-1. Start RadioProp and load elevation data for your area (see
-   [Using your own terrain](#using-your-own-terrain)).
+1. Start RadioProp, press **Download terrain**, and enter your ZIP code or
+   coordinates (or see [Using your own terrain](#using-your-own-terrain)).
 2. Press **P** and click the map to place stations; press **Esc** to stop.
 3. In the **Station** tab, pick the band and set up each radio: power, antenna,
    height and cable.
@@ -172,6 +175,24 @@ applications menu and can be started with `radioprop`.
 | Shift | Fly from here; Shift again to land |
 | + and -, or the wheel | Flying speed |
 | R, G, V, Tab | Radio vision, pattern shell, view from behind, free the mouse |
+
+## Downloading terrain
+
+Press **Download terrain** on the welcome screen or the **Terrain** tab, enter a US ZIP
+code or GPS coordinates, and press **Find**. The size shows before anything large is
+downloaded.
+
+- **Standard** has a height every 100 ft, about 60 MB a tile (one degree, roughly
+  55 x 69 miles). **High** has one every 34 ft, about 480 MB, US only: better for
+  hilly land and for links that only just work.
+- A ZIP code leads to one point inside its area. ZIP codes for PO boxes or a single
+  building are not in the list.
+- Files stay in the app's data folder and work offline. **Delete downloads not in
+  use** on the Terrain tab frees the space.
+
+**Privacy:** this is the only time RadioProp uses the internet, and only after you press
+**Find**. ZIP codes are looked up on your computer. The USGS server (hosted by Amazon) sees
+your IP address and which one-degree tiles you ask for, not your ZIP code or coordinates.
 
 ## Using your own terrain
 
@@ -248,13 +269,13 @@ Version tags (`v1.2.3`) produce a draft release.
 .github/            CI workflow, issue templates
 assets/icons/       App icon for each platform (source: icon.svg)
 bin/                GDExtension manifest; built native libraries go here
-data/               Test map (Augusta County, VA) and ITM validation data
+data/               ZIP code list, test map (Augusta County, VA), ITM validation data
 docs/               Build guide and screenshots
 native/             C++ source (src/) and NTIA's ITM (itm/), build script
 packaging/          Windows zip, Linux .deb/.rpm and macOS .dmg scripts
 scenes/ scripts/ shaders/   Godot scene, GDScript and terrain shader
 tests/              Test suite
-tools/              Elevation converter (Python)
+tools/              Elevation converter and ZIP code list maker (Python)
 ```
 
 ## Contributing

@@ -331,6 +331,15 @@ Ref<Vegetation> Vegetation::procedural(const Ref<TerrainData> &terrain, double f
 	veg->cover.resize(count);
 	uint8_t *cover = veg->cover.ptrw();
 	std::fill(cover, cover + count, (uint8_t)OPEN);
+	// On real maps a height of exactly zero is open sea; see DemImport::build().
+	if (!terrain->geo.is_empty()) {
+		for (int64_t k = 0; k < count; k++) {
+			const double x = (k % veg->nx + 0.5) * veg->cell_m - size.x * 0.5, z = (k / veg->nx + 0.5) * veg->cell_m - size.y * 0.5;
+			if (terrain->get_height(x, z) == 0.0) {
+				cover[k] = WATER;
+			}
+		}
+	}
 	if (foliage_pct <= 0.0) {
 		return veg;
 	}
@@ -350,7 +359,7 @@ Ref<Vegetation> Vegetation::procedural(const Ref<TerrainData> &terrain, double f
 	std::sort(ranked.begin(), ranked.end());
 	const float cut = ranked[clampl((int64_t)(count * (1.0 - foliage_pct / 100.0)), 0, count - 1)];
 	for (int64_t k = 0; k < count; k++) {
-		if (values[k] >= cut) {
+		if (values[k] >= cut && cover[k] != WATER) {
 			cover[k] = WOODS;
 		}
 	}

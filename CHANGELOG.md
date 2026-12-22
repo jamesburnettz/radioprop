@@ -4,6 +4,21 @@ All notable changes to RadioProp are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- *Download terrain*: type a ZIP code or coordinates and the app fetches the right
+  USGS elevation tiles and opens them. *Standard* (a height every 100 ft) or
+  *High* detail (every 34 ft). Tiles within 10 miles come along, and a new area can
+  be joined with the map on screen. Interrupted downloads carry on where they
+  stopped. Files are kept for offline use and can be deleted on the Terrain tab.
+- *Download that area* when a GPS pin is off the map. The pin drops by itself once
+  the new map is loaded.
+
+### Changed
+- Gaps in a tile that has land at sea level are taken as open sea, without trees,
+  so island and coastal tiles such as Honolulu's now open.
+
 ## [0.11.0] - Unreleased
 
 ### Changed

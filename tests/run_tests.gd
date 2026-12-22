@@ -31,6 +31,10 @@ func _initialize() -> void:
 	_test_direct_import()
 	_test_gps()
 	_test_tile_names()
+	_test_choosing_tiles()
+	_test_place_finder()
+	_test_sea()
+	await _test_downloads()
 	_test_memory()
 	_test_country_roads()
 	await _test_flight()
@@ -211,6 +215,157 @@ func _test_tile_names() -> void:
 	var size := Vector2(20000, 10000)
 	_check(UsgsTiles.how_far_off(Vector2(0, -5000 - 1609.344 * 2.5), size) == "2.5 mi north", "2.5 miles past the north edge")
 	_check(UsgsTiles.how_far_off(Vector2(13000, 9000), size) == "3.1 mi southeast", "past a corner, measured straight to it")
+
+
+func _cells(list: Array) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	out.assign(list)
+	return out
+
+
+func _test_choosing_tiles() -> void:
+	print("Choosing tiles")
+	var near := UsgsTiles.cells_near(34.035, -84.271, UsgsTiles.NEARBY_M)
+	_check(near == _cells([Vector2i(35, -85), Vector2i(34, -85)]), "2.4 miles above an edge also brings the tile below")
+	_check(UsgsTiles.cells_near(34.5, -84.5, UsgsTiles.NEARBY_M).size() == 1, "the middle of a tile needs only that one")
+	_check(UsgsTiles.cells_near(34.01, -84.01, UsgsTiles.NEARBY_M).size() == 4, "a corner needs all four")
+	_check(UsgsTiles.block(_cells([Vector2i(35, -85), Vector2i(34, -84)])).size() == 4, "diagonal tiles are filled out to a rectangle")
+	var four := UsgsTiles.cells_near(34.02, -84.05, UsgsTiles.NEARBY_M)
+	var home := Vector2i(35, -85)
+	var left := UsgsTiles.largest_block(four, _cells([Vector2i(34, -84)]), home, 34.02, -84.05)
+	_check(left.size() == 2 and home in left and Vector2i(34, -85) in left, "with the diagonal tile at sea, keeps the nearer neighbor")
+	_check(UsgsTiles.largest_block(four, _cells([Vector2i(34, -84), Vector2i(34, -85), Vector2i(35, -84)]), home, 34.02, -84.05) == _cells([home]), "with all neighbors at sea, keeps the one tile")
+	_check(UsgsTiles.cells_in(["res://no/USGS_13_n34w085_20121001.tif"]).is_empty(), "a file that is gone does not count")
+
+
+func _test_place_finder() -> void:
+	print("Finding a place")
+	for item: Array in [["24401", 38.1, -79.1], ["24401-1234", 38.1, -79.1], [" 30004 ", 34.1, -84.3], ["00901", 18.5, -66.1], ["96815", 21.3, -157.8], ["99501", 61.2, -149.9], ["38.1496, -79.0717", 38.15, -79.07]]:
+		var got := PlaceFinder.find(item[0])
+		_check(not got.has("error") and absf(got["lat"] - item[1]) < 0.1 and absf(got["lon"] - item[2]) < 0.1, "finds \"%s\" %s" % [item[0], got.get("error", "")])
+	for text: String in ["", "2440", "00000", "hello", "38.1496, 79.0717", "48.85, 2.35"]:
+		_check(PlaceFinder.find(text).has("error"), "refuses \"%s\": %s" % [text, PlaceFinder.find(text).get("error", "")])
+
+
+## An SRTM tile with a gap in its east half, and land no lower than "low" elsewhere.
+func _half_empty_tile(path: String, low: int) -> void:
+	var raw := PackedByteArray()
+	raw.resize(1201 * 1201 * 2)
+	for row in 1201:
+		for column in 1201:
+			raw.encode_u16((row * 1201 + column) * 2, 0x0080 if column > 600 else ((low + 5) << 8))  # big-endian; 0x8000 is a gap
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	file.store_buffer(raw)
+	file.close()
+
+
+func _test_sea() -> void:
+	print("Tiles that are partly open sea")
+	var path := "user://N21W158.hgt"
+	_half_empty_tile(path, -4)
+	var r := DemImport.build(PackedStringArray([path]))
+	_check(r.has("terrain"), "a coastal tile that is half empty opens %s" % r.get("error", ""))
+	if r.has("terrain"):
+		var t: TerrainData = r["terrain"]
+		_check(t.get_height(20000, 0) == 0.0 and t.get_height(-20000, 0) == 1.0, "the gap is at sea level, the land as it was")
+		_check(t.title.contains("taken as sea"), "and it says so: %s" % t.title)
+		var veg := Vegetation.procedural(t, 100.0)
+		_check(veg.cover_at(20000, 0) == Vegetation.Cover.WATER and veg.cover_at(-20000, 0) == Vegetation.Cover.WOODS, "no trees grow on the sea")
+	_half_empty_tile(path, 100)
+	_check(DemImport.build(PackedStringArray([path])).has("error"), "the same gap high inland is still refused")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+
+
+## A small tiled GeoTIFF of n35w085: 32 x 32 heights, not compressed.
+func _tiny_tiff() -> PackedByteArray:
+	var b := StreamPeerBuffer.new()
+	b.resize(1024 + 4096)
+	var tags: Array = [[256, 3, [32]], [257, 3, [32]], [258, 3, [32]], [259, 3, [1]], [277, 3, [1]], [317, 3, [1]], [322, 3, [32]], [323, 3, [32]],
+			[324, 4, [1024]], [325, 4, [4096]], [339, 3, [3]], [33550, 12, [1.0 / 31, 1.0 / 31, 0.0]], [33922, 12, [0.0, 0.0, 0.0, -85.0, 35.0, 0.0]],
+			[34735, 3, [1, 1, 0, 2, 1024, 0, 1, 2, 1025, 0, 1, 2]]]
+	b.put_u16(0x4949)
+	b.put_u16(42)
+	b.put_u32(8)
+	b.put_u16(tags.size())
+	var extra := 512
+	for t: Array in tags:
+		b.put_u16(t[0])
+		b.put_u16(t[1])
+		b.put_u32(t[2].size())
+		var next := b.get_position() + 4
+		if t[2].size() * (2 if t[1] == 3 else (4 if t[1] == 4 else 8)) > 4:
+			b.put_u32(extra)
+			b.seek(extra)
+		for v: Variant in t[2]:
+			match t[1]:
+				3: b.put_u16(v)
+				4: b.put_u32(v)
+				12: b.put_double(v)
+		if b.get_position() > 512:
+			extra = b.get_position()
+		b.seek(next)
+	b.seek(1024)
+	for k in 1024:
+		b.put_float(300.0)
+	return b.data_array
+
+
+func _test_downloads() -> void:
+	print("Downloading tiles (from a server on this computer)")
+	await process_frame
+	var server: Node = load("res://tests/tiny_server.gd").new()
+	root.add_child(server)
+	var real := UsgsTiles.server
+	UsgsTiles.server = "http://127.0.0.1:%d" % server.port
+	var cell := Vector2i(35, -85)
+	var home := UsgsTiles.kept_at(cell, UsgsTiles.Detail.STANDARD)
+	var web := "/1/TIFF/current/n35w085/USGS_1_n35w085.tif"
+	var tiff := _tiny_tiff()
+	# Longer than one piece: the reader does not mind what follows the tile.
+	tiff.resize(TileDownloader.PIECE + 5000)
+	server.files[web] = tiff
+	UsgsTiles.delete_kept([])
+	var d := TileDownloader.new()
+	root.add_child(d)
+	var seen := await d.look_up(_cells([cell, Vector2i(30, -60)]), UsgsTiles.Detail.STANDARD)
+	_check(seen.get("missing") == _cells([Vector2i(30, -60)]) and seen["found"][cell]["size"] == tiff.size(), "looks up sizes, and notices a tile that does not exist")
+	var job: Array[Dictionary] = [{"url": UsgsTiles.url(cell, UsgsTiles.Detail.STANDARD), "path": home, "size": tiff.size(), "tag": seen["found"][cell]["tag"]}]
+	server.fail_next = 1
+	server.log.clear()
+	var problem := await d.fetch(job)
+	_check(problem.is_empty() and FileAccess.get_file_as_bytes(home) == tiff, "fetches a file in pieces, exactly, past one server error %s" % problem)
+	_check(server.log.size() == 3 and d.done_bytes == tiff.size(), "in two pieces and one retry")
+	_check(UsgsTiles.cells_in([home]) == {cell: {"path": home, "detail": 0}}, "knows the finished file by its name")
+
+	# Cut off after the first piece, as if the app had been closed.
+	var part := TileDownloader._part(job[0])
+	DirAccess.remove_absolute(home)
+	var file := FileAccess.open(part, FileAccess.WRITE)
+	file.store_buffer(tiff.slice(0, TileDownloader.PIECE))
+	file.close()
+	server.log.clear()
+	problem = await d.fetch(job)
+	_check(problem.is_empty() and server.log == ["GET %s bytes=%d-%d" % [web, TileDownloader.PIECE, tiff.size() - 1]] and FileAccess.get_file_as_bytes(home) == tiff, "carries on from where it stopped %s" % problem)
+
+	DirAccess.remove_absolute(home)
+	server.tag = "\"two\""
+	_check((await d.fetch(job)).contains("replaced") and not FileAccess.file_exists(home), "does not mix two editions of a file")
+	server.tag = "\"one\""
+	server.hang = true
+	create_timer(0.3).timeout.connect(d.cancel)
+	_check(await d.fetch(job) == TileDownloader.CANCELLED and not FileAccess.file_exists(home), "Cancel stops it")
+	server.hang = false
+	server.files[web] = "not a map".to_utf8_buffer()
+	job[0]["size"] = 9
+	_check((await d.fetch(job)).contains("could not be read") and UsgsTiles.kept()["count"] == 0, "throws away a file that is not elevation data")
+	for name: String in ["a.tif", "b.tif"]:
+		FileAccess.open(UsgsTiles.FOLDER.path_join(name), FileAccess.WRITE).store_string("x")
+	UsgsTiles.delete_kept([UsgsTiles.FOLDER.path_join("a.tif")])
+	_check(DirAccess.get_files_at(UsgsTiles.FOLDER) == PackedStringArray(["a.tif"]), "deletes what was kept, except files in use")
+	UsgsTiles.delete_kept([])
+	UsgsTiles.server = real
+	server.queue_free()
+	d.queue_free()
 
 
 func _test_flight() -> void:

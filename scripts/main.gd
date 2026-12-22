@@ -40,6 +40,8 @@ var _recalled := {}             ## Saved view, until the first map is ready.
 var _away: Array[Dictionary] = []  ## Saved stations whose GPS position is not on this map.
 var _waiting := {}              ## Saved people, until there is a map to put them on.
 var _hide_table := false        ## The link table was closed last time.
+var _go_to := []                ## Latitude and longitude to look at once the map is loaded.
+var _drop_later := []           ## GPS pin to drop then: what _on_gps_dropped() takes.
 var _notice := ""               ## Shown once the next map is ready.
 var _remembering := true
 var _save_timer := Timer.new()
@@ -80,6 +82,19 @@ func _ready() -> void:
 	ui.dem_chosen.connect(func(path: String) -> void: _start({"kind": "json", "path": path}))
 	ui.tiles_chosen.connect(func(paths: PackedStringArray) -> void:
 		_start({"kind": "tiles", "paths": Array(paths)}))
+	ui.download.open_files = _open_tiles
+	ui.download.tiles_ready.connect(func(paths: PackedStringArray, lat: float, lon: float) -> void:
+		_go_to = [lat, lon]
+		_start({"kind": "tiles", "paths": Array(paths)}))
+	ui.download.visibility_changed.connect(func() -> void:
+		if not ui.download.visible:
+			ui.show_kept_tiles())
+	ui.download.canceled.connect(func() -> void: _drop_later = [])
+	ui.drop_wanted.connect(func(lat: float, lon: float, text: String, what: UIPanel.PinKind) -> void: _drop_later = [lat, lon, text, what])
+	ui.delete_tiles_pressed.connect(func() -> void:
+		UsgsTiles.delete_kept(_open_tiles() + _loading.get("paths", []))
+		ui.show_kept_tiles())
+	ui.show_kept_tiles()
 	ui.overlay_toggled.connect(terrain.set_overlay)
 	ui.top_down_toggled.connect(camera.set_top_down)
 	ui.reset_view_pressed.connect(camera.frame_map)
@@ -431,6 +446,8 @@ func _finish_terrain(result: Dictionary) -> void:
 		_start(next)
 		return
 	if result.has("error"):
+		_go_to = []
+		_drop_later = []
 		if not _recalled.is_empty():  # last time's file was moved or deleted
 			_recalled = {}
 			ui.set_status("The map from last time could not be opened. " + result["error"], true)
@@ -478,7 +495,27 @@ func _finish_terrain(result: Dictionary) -> void:
 		if saved.get("simulated") == true and not people.is_empty() and not fell_back:
 			_repeat_simulation(saved)
 	_bring_back()
+	_arrive()
 	_save()
+
+
+## The downloaded files that make up the map on screen.
+func _open_tiles() -> Array:
+	return _map["paths"] if _map.get("kind") == "tiles" else []
+
+
+## After a download: shows the place it was for, and drops the pin that needed it.
+func _arrive() -> void:
+	var place := _go_to
+	var drop := _drop_later
+	_go_to = []
+	_drop_later = []
+	if place.is_empty() or not _spot_problem(place[0], place[1]).is_empty():
+		return
+	var at := terrain.data.from_lat_lon(place[0], place[1])
+	camera.look_at_spot(at.x, at.y)
+	if not drop.is_empty():
+		_on_gps_dropped.callv(drop)
 
 
 func _rebuild_woods() -> void:
@@ -530,9 +567,11 @@ func _off_map_text(lat: float, lon: float) -> String:
 	if UsgsTiles.may_cover(lat, lon) and not ui.hide_gps:  # the name gives the place away
 		tile = " It is in the USGS tile %s." % UsgsTiles.name_of(UsgsTiles.cell_at(lat, lon))
 	if not _near_map(lat, lon):
-		return "That is far outside this map.%s Load elevation data for that area in the Terrain tab." % tile
+		return "That is far outside this map.%s %s" % [tile, "Download that area to use it." if UsgsTiles.may_cover(lat, lon)
+				else "Load elevation data for that area in the Terrain tab."]
 	var off := UsgsTiles.how_far_off(terrain.data.from_lat_lon(lat, lon), terrain.data.size_m())
-	return "That is %s of this map.%s Load the file for that area too: select both files together to cover both." % [off, tile]
+	return "That is %s of this map.%s %s" % [off, tile, "Download that area to use it." if UsgsTiles.may_cover(lat, lon)
+			else "Load the file for that area too: select both files together to cover both."]
 
 
 ## Close enough for the conversion to meters to work.
