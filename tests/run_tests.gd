@@ -30,6 +30,7 @@ func _initialize() -> void:
 	_test_bad_files()
 	_test_direct_import()
 	_test_gps()
+	_test_tile_names()
 	_test_memory()
 	_test_country_roads()
 	await _test_flight()
@@ -196,6 +197,20 @@ func _test_gps() -> void:
 		var ll := TerrainData.offset_to_lat_lon(38.18, -79.1414, p.x, p.y)
 		worst = maxf(worst, t.from_lat_lon(ll[0], ll[1]).distance_to(p))
 	_check(worst < 0.05, "GPS to map and back agrees (worst %.4f m)" % worst)
+
+
+func _test_tile_names() -> void:
+	print("USGS tile names")
+	# A user had n34w085 open, which ends at 34 north, and wondered why this was off it.
+	_check(UsgsTiles.name_of(UsgsTiles.cell_at(34.03517415790624, -84.27093203474865)) == "n35w085", "34.035, -84.271 is in n35w085, not n34w085")
+	_check(UsgsTiles.name_of(UsgsTiles.cell_at(33.9, -84.2)) == "n34w085", "33.9, -84.2 is in n34w085")
+	_check(UsgsTiles.name_of(UsgsTiles.cell_at(21.3, -157.86)) == "n22w158", "Honolulu is in n22w158")
+	_check(UsgsTiles.name_of(UsgsTiles.cell_at(13.45, 144.78)) == "n14e144", "Guam is in n14e144")
+	_check(UsgsTiles.name_of(UsgsTiles.cell_at(-14.3, -170.7)) == "s14w171", "American Samoa is in s14w171")
+	_check(UsgsTiles.may_cover(34.0, -84.3) and UsgsTiles.may_cover(13.45, 144.78) and not UsgsTiles.may_cover(48.9, 2.3), "knows roughly where USGS has data")
+	var size := Vector2(20000, 10000)
+	_check(UsgsTiles.how_far_off(Vector2(0, -5000 - 1609.344 * 2.5), size) == "2.5 mi north", "2.5 miles past the north edge")
+	_check(UsgsTiles.how_far_off(Vector2(13000, 9000), size) == "3.1 mi southeast", "past a corner, measured straight to it")
 
 
 func _test_flight() -> void:

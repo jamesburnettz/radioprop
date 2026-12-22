@@ -179,6 +179,8 @@ applications menu and can be started with `radioprop`.
 2. Download the **1 or 1/3 arc-second DEM** as **GeoTIFF** for your area. The search
    often lists the same tile several times, from different years (such as
    `USGS_13_n37w083_20240923.tif`): one is enough, and the newest is best.
+   USGS names a tile after its **north**-west corner: `n34w085` runs from 33 to 34
+   north, so a place at 34.03 north is in `n35w085`.
 3. Press **Open elevation file** and select one or more tiles. SRTM `.hgt` files work too.
    The whole tile loads, which takes a few seconds; a progress bar shows how far along it is.
 

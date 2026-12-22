@@ -520,13 +520,30 @@ func _spot_problem(lat: float, lon: float) -> String:
 		return "That is off this map. Is a minus sign missing? Longitudes west of Greenwich are negative."
 	if absf(lon) <= 90.0 and _on_map(lon, lat):
 		return "That is off this map. Latitude comes first, then longitude."
-	return "That is outside this map. To use it, load elevation data for that area in the Terrain tab."
+	return _off_map_text(lat, lon)
+
+
+## Says how far off, and which file is needed. Without that, someone who has just
+## loaded the tile next door has no way to tell what went wrong.
+func _off_map_text(lat: float, lon: float) -> String:
+	var tile := ""
+	if UsgsTiles.may_cover(lat, lon) and not ui.hide_gps:  # the name gives the place away
+		tile = " It is in the USGS tile %s." % UsgsTiles.name_of(UsgsTiles.cell_at(lat, lon))
+	if not _near_map(lat, lon):
+		return "That is far outside this map.%s Load elevation data for that area in the Terrain tab." % tile
+	var off := UsgsTiles.how_far_off(terrain.data.from_lat_lon(lat, lon), terrain.data.size_m())
+	return "That is %s of this map.%s Load the file for that area too: select both files together to cover both." % [off, tile]
+
+
+## Close enough for the conversion to meters to work.
+func _near_map(lat: float, lon: float) -> bool:
+	var geo := terrain.data.geo
+	return absf(lat - geo["lat"]) <= 5.0 and absf(lon - geo["lon"]) <= 5.0
 
 
 func _on_map(lat: float, lon: float) -> bool:
-	var geo := terrain.data.geo
-	if absf(lat - geo["lat"]) > 5.0 or absf(lon - geo["lon"]) > 5.0:
-		return false  # far away, where the conversion is not meant to work
+	if not _near_map(lat, lon):
+		return false
 	var at := terrain.data.from_lat_lon(lat, lon)
 	return terrain.data.contains(at.x, at.y)
 

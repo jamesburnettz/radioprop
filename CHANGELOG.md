@@ -24,6 +24,9 @@ All notable changes to RadioProp are listed here. The format follows
   tags and obstructions* turns the numbers off.
 
 ### Fixed
+- Coordinates off the map now say how far off they are and in which direction and,
+  unless coordinates are hidden, which USGS tile covers them. USGS names a tile
+  after its *north*-west corner, so the tile next door is easily downloaded.
 - Zooming with a Mac trackpad: pinch, or scroll up and down with two fingers.
   Both also change the flying speed.
 
