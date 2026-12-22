@@ -700,6 +700,7 @@ func _build_dialogs() -> void:
 	_reset_dialog.confirmed.connect(func() -> void: reset_confirmed.emit())
 	add_child(_reset_dialog)
 	_build_gps_dialog()
+	_mask_gps_fields()
 	_open_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILES
 	_open_dialog.access = FileDialog.ACCESS_FILESYSTEM
 	_open_dialog.use_native_dialog = true
