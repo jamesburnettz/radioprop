@@ -1,7 +1,7 @@
 class_name ProfileViewer
 extends Control
-## Side view of one link: ground, trees, the straight line between antennas,
-## the first Fresnel zone, and the loss budget. The ground is drawn with the
+## Side view of one link: ground, trees, buildings, the straight line between
+## antennas, the first Fresnel zone, and the loss budget. The ground is drawn with the
 ## bulge of the 4/3-radius earth added, so the radio path is a straight line.
 
 const LEFT := 52.0
@@ -43,6 +43,7 @@ func _draw() -> void:
 
 	# Everything in meters first: ground with earth bulge, then the zone edges.
 	var ground := PackedFloat32Array()
+	var built: PackedFloat32Array = link.get("buildings", PackedFloat32Array())  # height above ground, 0 = none
 	var upper := PackedFloat32Array()
 	var lower := PackedFloat32Array()
 	_y_low = minf(ya, yb)
@@ -56,7 +57,7 @@ func _draw() -> void:
 		upper.append(axis + r)
 		lower.append(axis - r)
 		_y_low = minf(_y_low, minf(ground[i], axis - r))
-		_y_high = maxf(_y_high, maxf(ground[i] + Vegetation.canopy_height_m(), axis + r))
+		_y_high = maxf(_y_high, maxf(ground[i] + maxf(Vegetation.canopy_height_m(), built[i] if i < built.size() else 0.0), axis + r))
 	var margin := maxf((_y_high - _y_low) * 0.06, 4.0)
 	_y_low -= margin
 	_y_high += margin
@@ -77,6 +78,12 @@ func _draw() -> void:
 			var p := a.lerp(b, (i + 0.5) / last)
 			if veg.cover_at(p.x, p.y) == Vegetation.Cover.WOODS:
 				_column(i, last, ground[i], ground[i + 1], Vegetation.canopy_height_m(), Color(0.24, 0.5, 0.22, 0.9))
+	if built.size() == last + 1:
+		for i in last + 1:
+			if built[i] > 0.0:  # one sample wide, centered on it
+				var x0 := _px(maxf(i - 0.5, 0.0) / last)
+				var x1 := _px(minf(i + 0.5, last) / last)
+				draw_rect(Rect2(x0, _py(ground[i] + built[i]), maxf(x1 - x0, 1.5), _py(ground[i]) - _py(ground[i] + built[i])), Color(0.72, 0.70, 0.66, 0.95))
 	for i in last:
 		_column(i, last, _y_low, _y_low, 0.0, Color(0.45, 0.36, 0.25), ground[i], ground[i + 1])
 	var pa := Vector2(_px(0.0), _py(ya))
@@ -118,6 +125,8 @@ func _draw_budget(font: Font) -> void:
 		["Signal at %s (dBm)" % link["b"], link["dbm_at_b"]],
 		["Link margin", link["margin_ab"]],
 	]
+	if link.get("building_loss", 0.0) > 0.0 or Array(link.get("buildings", [])).any(func(h: float) -> bool: return h > 0.0):
+		lines.insert(9, ["Buildings in the way", -link.get("building_loss", 0.0)])
 	var pitch := minf((size.y - 24.0) / lines.size(), 20.0)
 	for k in lines.size():
 		var strong := k == 0 or k >= lines.size() - 2

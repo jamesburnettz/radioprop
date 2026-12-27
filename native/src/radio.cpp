@@ -740,7 +740,7 @@ TypedArray<String> EnvSettings::surroundings_names() {
 TypedArray<String> EnvSettings::noise_names() { return strings({ "None (lab conditions)", "Rural", "Suburban", "Urban" }); }
 
 TypedArray<String> EnvSettings::building_use_names() {
-	return strings({ "Not used", "Around the antennas", "Around the antennas and in the way" });
+	return strings({ "Not used", "Around antennas", "Around and in the way" });
 }
 
 // Percent (time, location, situation). "50 / 50 / 90" means: at half of the times

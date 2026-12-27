@@ -627,6 +627,7 @@ Dictionary MapLayers::feature(int64_t layer, int64_t index) const {
 	d["layer_title"] = l.title;
 	d["kind"] = l.kind;
 	d["at"] = Vector2(f.label.x, f.label.z);
+	d["box"] = f.box;
 	return d;
 }
 

@@ -45,6 +45,7 @@ var station := StationPanel.new()
 var results := ResultsPanel.new()
 var hud := Hud.new()
 var methods := MethodsPage.new()
+var layers := LayersPanel.new()
 
 # View options, read by main.gd.
 var coverage_mode := CoverageMode.SIGNAL
@@ -118,6 +119,7 @@ func _ready() -> void:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.theme = UiKit.theme()
 	add_child(root)
+	overlay.layers = layers
 	for layer: Control in [overlay, hud]:
 		layer.set_anchors_preset(Control.PRESET_FULL_RECT)
 		layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -359,6 +361,8 @@ func _build_terrain() -> Control:
 	_away_box.add_child(UiKit.button("Delete those stations", func() -> void: forget_away_pressed.emit()))
 	_away_box.hide()
 	box.add_child(_away_box)
+	UiKit.section(box, "Map layers")
+	box.add_child(layers)
 	UiKit.section(box, "GPS pins")
 	box.add_child(UiKit.button("Drop GPS pin...", open_gps))
 	box.add_child(_pin_box)
@@ -377,7 +381,7 @@ func _build_view() -> Control:
 	box.add_child(UiKit.toggle("Hide GPS coordinates", hide_gps, func(on: bool) -> void:
 		hide_gps = on
 		_mask_gps_fields()
-		hide_gps_toggled.emit(), "For videos and demos. Pin names and the map itself still show."))
+		hide_gps_toggled.emit(), "For videos and demos. Pin names, place names and the map itself still show."))
 	box.add_child(UiKit.button("Show whole map (Home)", func() -> void: reset_view_pressed.emit()))
 	for item: Array in [["Contour lines", &"show_contours"], ["Woods, towns and water", &"show_cover"]]:
 		box.add_child(UiKit.toggle(item[0], true, func(on: bool) -> void: overlay_toggled.emit(item[1], on)))
@@ -391,6 +395,7 @@ func _build_view() -> Control:
 	box.add_child(UiKit.toggle("Fresnel zones", false, func(on: bool) -> void:
 		show_fresnel = on
 		view_changed.emit(), "The football-shaped space around a link that should be kept clear."))
+	box.add_child(layers.shown_box)
 
 	UiKit.section(box, "RF bubbles")
 	box.add_child(UiKit.toggle("Show", show_patterns, func(on: bool) -> void:
