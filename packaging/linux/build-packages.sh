@@ -10,6 +10,9 @@
 # The program has its data packed inside it, so nothing may strip it.
 set -eu
 VERSION=${1:?version}
+# Inside the packages 0.12.0-dev is written 0.12.0~dev: rpm allows no hyphen, and
+# the tilde makes both systems see 0.12.0 as newer. File names keep the hyphen.
+PKG_VERSION=$(printf %s "$VERSION" | tr - "~")
 EXPORT=$(cd "${2:?export dir}" && pwd)
 mkdir -p "${3:?out dir}"
 OUT=$(cd "$3" && pwd)
@@ -87,7 +90,7 @@ License: Expat
 EOF
 {
 	echo "Package: radioprop"
-	echo "Version: $VERSION"
+	echo "Version: $PKG_VERSION"
 	echo "Architecture: amd64"
 	echo "Maintainer: $MAINTAINER"
 	echo "Installed-Size: $SIZE_KB"
@@ -113,7 +116,7 @@ cat > "$RPMTOP/SPECS/radioprop.spec" <<EOF
 %define _build_id_links none
 
 Name:           radioprop
-Version:        $VERSION
+Version:        $PKG_VERSION
 Release:        1
 Summary:        $SUMMARY
 License:        GPL-3.0-or-later AND MIT AND LicenseRef-NTIA-public-domain
@@ -146,7 +149,7 @@ cp -a "$TREE"/. %{buildroot}/
 /usr/share/icons/hicolor/*/apps/radioprop.*
 EOF
 rpmbuild -bb --quiet --define "_topdir $RPMTOP" --define "_rpmdir $OUT" \
-	--define "_build_name_fmt %%{NAME}-%%{VERSION}-%%{RELEASE}.%%{ARCH}.rpm" \
+	--define "_build_name_fmt %%{NAME}-$VERSION-%%{RELEASE}.%%{ARCH}.rpm" \
 	"$RPMTOP/SPECS/radioprop.spec"
 
 ls -l "$OUT"

@@ -149,7 +149,8 @@ Every run keeps its packages as downloadable artifacts on the run's page.
 
 1. Set `config/version` in `project.godot` and the version fields in
    `export_presets.cfg` (Windows `file_version` / `product_version`, macOS
-   `short_version` / `version`).
+   `short_version` / `version`). Between releases `config/version` ends in `-dev`:
+   take that off. The fields in `export_presets.cfg` are numbers only, never `-dev`.
 2. Add the changes to `CHANGELOG.md`.
 3. Commit, then tag and push:
 
