@@ -35,6 +35,7 @@ func _initialize() -> void:
 	_test_place_finder()
 	_test_sea()
 	await _test_downloads()
+	await _test_picking_tiles()
 	_test_memory()
 	_test_country_roads()
 	await _test_flight()
@@ -46,6 +47,7 @@ func _initialize() -> void:
 	_test_itm()
 	_test_regulations()
 	_test_bands()
+	_test_mesh()
 	_test_clutter_and_noise()
 	_test_links()
 	_test_reach()
@@ -235,6 +237,19 @@ func _test_choosing_tiles() -> void:
 	var left := UsgsTiles.largest_block(four, _cells([Vector2i(34, -84)]), home, 34.02, -84.05)
 	_check(left.size() == 2 and home in left and Vector2i(34, -85) in left, "with the diagonal tile at sea, keeps the nearer neighbor")
 	_check(UsgsTiles.largest_block(four, _cells([Vector2i(34, -84), Vector2i(34, -85), Vector2i(35, -84)]), home, 34.02, -84.05) == _cells([home]), "with all neighbors at sea, keeps the one tile")
+	var two := UsgsTiles.after_click(_cells([home]), Vector2i(35, -84), home, 34.5, -84.5)
+	_check(two.size() == 2 and Vector2i(35, -84) in two, "clicking a neighbor adds it")
+	var square := UsgsTiles.after_click(two, Vector2i(34, -85), home, 34.5, -84.5)
+	_check(square.size() == 4 and Vector2i(34, -84) in square, "a corner fills in by itself")
+	_check(UsgsTiles.after_click(square, Vector2i(36, -85), home, 34.5, -84.5) == square, "no more than four")
+	_check(UsgsTiles.after_click(square, Vector2i(34, -84), home, 34.5, -84.5).size() == 2, "taking one of four away leaves a pair")
+	_check(UsgsTiles.after_click(square, home, home, 34.5, -84.5) == square, "the tile with the place in it stays")
+	_check(UsgsTiles.after_click(_cells([home]), Vector2i(35, -82), home, 34.5, -84.5).size() == 4, "a row of four")
+	_check(is_equal_approx(UsgsTiles.spacing_ft(4, UsgsTiles.Detail.STANDARD, 25.0), 101.0) and UsgsTiles.spacing_ft(4, UsgsTiles.Detail.HIGH, 34.0) > 55.0, "four Standard tiles keep every height, four High ones do not")
+	var picker := TilePicker.new()
+	picker.home = home
+	_check(picker.cell_under(picker.rect_of(Vector2i(36, -83)).get_center()) == Vector2i(36, -83) and picker.rect_of(Vector2i(36, -85)).position.y < picker.rect_of(home).position.y, "the little map finds the tile under the mouse, north up")
+	picker.free()
 	_check(UsgsTiles.cells_in(["res://no/USGS_13_n34w085_20121001.tif"]).is_empty(), "a file that is gone does not count")
 
 
@@ -308,6 +323,54 @@ func _tiny_tiff() -> PackedByteArray:
 	for k in 1024:
 		b.put_float(300.0)
 	return b.data_array
+
+
+## The download window itself: pick tiles by clicking and see what it would fetch.
+func _test_picking_tiles() -> void:
+	print("Picking tiles in the download window")
+	var server: Node = load("res://tests/tiny_server.gd").new()
+	root.add_child(server)
+	var real := UsgsTiles.server
+	UsgsTiles.server = "http://127.0.0.1:%d" % server.port
+	UsgsTiles.delete_kept([])
+	for cell: Vector2i in [Vector2i(35, -85), Vector2i(35, -84), Vector2i(34, -85), Vector2i(34, -84), Vector2i(36, -85)]:
+		server.files["/1/TIFF/current/%s/%s" % [UsgsTiles.name_of(cell), UsgsTiles.file_name(cell, UsgsTiles.Detail.STANDARD)]] = _tiny_tiff()
+	var d := DownloadDialog.new()
+	d.open_files = func() -> Array: return []
+	root.add_child(d)
+	d.open("34.5, -84.5")
+	await _planned(d)
+	_check(d._plan.get("cells") == _cells([Vector2i(35, -85)]), "starts with the one tile")
+	d._on_tile_clicked(Vector2i(34, -84))
+	await _planned(d)
+	_check(d._plan.get("cells", []).size() == 4 and d._plan["get"].size() == 4, "one click on the diagonal gives four tiles to download")
+	server.log.clear()
+	d._on_tile_clicked(Vector2i(36, -85))
+	_check(d._plan.get("cells", []).size() == 4 and d._note.text.contains("more than 4"), "a fifth is refused, and it says why")
+	d._on_tile_clicked(Vector2i(34, -84))
+	await _planned(d)
+	_check(d._plan.get("cells", []).size() == 2 and server.log.is_empty(), "taking one away does not ask USGS again")
+	d._on_tile_clicked(d._plan["cells"].filter(func(c: Vector2i) -> bool: return c != Vector2i(35, -85))[0])
+	await _planned(d)
+	d._on_tile_clicked(Vector2i(35, -86))
+	await _planned(d)
+	_check(d._plan.get("cells") == _cells([Vector2i(35, -85)]) and Vector2i(35, -86) in d._tiles.none and d._note.text.contains("left out"), "a tile USGS lacks is crossed out and left out")
+	d._on_tile_clicked(Vector2i(36, -85))
+	await _planned(d)
+	d.get_ok_button().pressed.emit()
+	var got: Array = await d.tiles_ready
+	_check(got[0].size() == 2 and UsgsTiles.cells_in(Array(got[0])).has(Vector2i(36, -85)) and UsgsTiles.kept()["count"] == 2, "downloads the tiles that were picked")
+	d.queue_free()
+	server.queue_free()
+	UsgsTiles.delete_kept([])
+	UsgsTiles.server = real
+	await process_frame
+
+
+func _planned(d: DownloadDialog) -> void:
+	var start := Time.get_ticks_msec()
+	while d._plan.is_empty() and Time.get_ticks_msec() - start < 10000:
+		await process_frame
 
 
 func _test_downloads() -> void:
@@ -680,6 +743,74 @@ func _test_bands() -> void:
 			ends.append(e)
 		got[band] = LinkBudget.create(flat, Vegetation.procedural(flat, 0.0), env).link(ends[0], ends[1])
 	_near(got[Regulations.Band.BAND_GMRS]["free_space"] - got[Regulations.Band.BAND_2M]["free_space"], 9.99, 0.01, "2 meters loses 10 dB less in free space (dB)")
+
+
+## Meshtastic and MeshCore, against their published settings.
+func _test_mesh() -> void:
+	print("Mesh radios")
+	var env := EnvSettings.new()
+	env.band = Regulations.Band.BAND_MESHTASTIC
+	_check(env.f_mhz() == 906.875 and env.group() == Regulations.Group.MESH_DIRECT, "Meshtastic starts on Long Fast, 906.875 MHz")
+	# Link budgets from meshtastic.org's Radio Settings page, which are for 22 dBm.
+	var published := {"Long Fast": 153.0, "Long Turbo": 150.0, "Long Moderate": 156.0, "Medium Slow": 150.5, "Medium Fast": 148.0,
+			"Medium Turbo": 145.0, "Short Slow": 145.5, "Short Fast": 143.0, "Short Turbo": 140.0}
+	for p in Regulations.presets(Regulations.Band.BAND_MESHTASTIC):
+		_near(22.0 - p["dbm"], published[p["name"]], 0.75, "%s link budget (dB)" % p["name"])
+		# The firmware's own rule: djb2 hash of the preset's name picks the slot.
+		var short: String = "LongMod" if p["name"] == "Long Moderate" else p["name"].replace(" ", "")
+		var khz := 500.0 if short.ends_with("Turbo") else 125.0 if short == "LongMod" else 250.0
+		var hash := 5381
+		for c in short.to_ascii_buffer():
+			hash = (hash * 33 + c) & 0xffffffff
+		_near(p["mhz"], 902.0 + khz / 2000.0 + hash % int(26000.0 / khz) * khz / 1000.0, 0.00001, "%s frequency (MHz)" % p["name"])
+	env.meshtastic_preset = 7
+	_near(env.effective_sensitivity() - EnvSettings.noise_rise_db(env.noise, env.f_mhz()), -121.5, 0.1, "the preset sets the sensitivity (dBm)")
+	env.band = Regulations.Band.BAND_MESHCORE
+	_check(env.f_mhz() == 910.525, "MeshCore starts on 910.525 MHz")
+	_near(Regulations.presets(env.band)[0]["dbm"], -127.5, 0.1, "SF7 at 62.5 kHz (dBm)")
+	_check(Regulations.presets(Regulations.Band.BAND_GMRS).is_empty(), "GMRS has no presets")
+	var s := StationConfig.new()
+	s.use_band(env.band)
+	_near(s.tx_dbm(env.group()), 22.0, 0.1, "a node sends 22 dBm to begin with")
+	s.mesh_watts = 1.0
+	s.antenna = 5
+	_near(s.tx_dbm(env.group()) + s.peak_gain_dbi(), 36.0, 0.05, "8 dBi of antenna lowers the 1 W limit by 2 dB (EIRP, dBm)")
+	s.use_band(Regulations.Band.BAND_GMRS)
+	_check(s.watts_in_use() == 5.0, "the GMRS power is left alone")
+	for a in AntennaPattern.types(env.band):
+		var long: float = maxf(a["length_m"] * (2.0 if a["needs_plane"] else 1.0), 0.5 * 299.79 / 915.0)
+		_check(a["gain_dbi"] <= 10.0 * Propagation.log10(2.0 * long * 915.0 / 299.79) + 2.2, "%s: %.1f dBi fits its length" % [a["name"], a["gain_dbi"]])
+	# Times Microwave lists LMR-400 at 3.9 dB per 100 ft at 900 MHz.
+	_near(Cable.get_db_per_100ft(6, env.band), 3.9, 0.15, "100 ft of LMR-400 at 915 MHz (dB)")
+	_near(Vegetation.p833_loss(100000.0, 0.17, 26.5), 26.5, 0.01, "P.833 at 949 MHz, deep woods (dB)")
+	var flat := TerrainGenerator.flat(4000.0)
+	var woods := Vegetation.procedural(flat, 100.0)
+	var h := PackedFloat32Array()
+	h.resize(101)
+	_near(woods.path_loss(Vector2(-1000, 0), Vector2(1000, 0), h, 20.0, 1.5, 1.5, 949.0, -5.0, 2, 1.0)["loss"], 26.5, 0.01, "2 km of woods at 949 MHz, from Table 1 (dB)")
+	# A ridge between two nodes, and a third node on top.
+	var ridge := PackedFloat32Array()
+	for z in 201:
+		for x in 201:
+			ridge.append(100.0 + 200.0 * exp(-pow((x - 100) / 10.0, 2.0)))
+	var t := TerrainData.create(ridge, 201, 201, 100.0)
+	env.ham_repeater = true
+	var budget := LinkBudget.create(t, Vegetation.procedural(t, 0.0), env)
+	var nodes: Array[StationConfig] = []
+	for x: float in [-9000.0, 9000.0, -8800.0, 0.0]:
+		var n := StationConfig.new()
+		n.use_band(env.band)
+		n.apply_defaults(Regulations.Radio.REPEATER if x == 0.0 else Regulations.Radio.BASE)
+		n.label = "R1" if x == 0.0 else str(nodes.size())
+		n.antenna_height_m = 10.0
+		n.position = Vector2(x, 0)
+		n.solve_pattern()
+		nodes.append(n)
+	_check(nodes[3].feed_loss_db() == Cable.loss_db(nodes[3].cable, nodes[3].cable_ft, nodes[3].connectors, env.band), "a mesh repeater has no duplexer")
+	var links := budget.network(nodes)
+	_check(links[0]["via"] == "R1" and links[0]["margin"] > links[0]["direct"]["margin"], "over the ridge, by the repeater")
+	_check(links[1]["via"] == "" and links[1]["margin"] == links[1]["direct"]["margin"], "neighbors talk directly")
+	_check(ResultsPanel.row_text(links[1])[0].ends_with("direct"), "and the table says so")
 
 
 func _test_clutter_and_noise() -> void:

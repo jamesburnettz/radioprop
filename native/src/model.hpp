@@ -100,7 +100,8 @@ VARIANT_ENUM_CAST(LineOfSight::Status);
 // --- Antennas, cable and rules ------------------------------------------------
 
 // The radio service in use. GMRS is the default.
-enum BandIndex { kBand2m, kBand70cm, kBandGmrs, kBands };
+enum BandIndex { kBand2m, kBand70cm, kBandGmrs, kBandMeshtastic, kBandMeshcore, kBands };
+inline bool is_mesh(int64_t band) { return band == kBandMeshtastic || band == kBandMeshcore; } // LoRa text radios
 double band_mhz(int64_t band); // a typical frequency in it
 
 class AntennaPattern : public RefCounted {
@@ -115,9 +116,10 @@ public:
 		double length_m, gain_dbi;
 		bool needs_plane;
 	};
-	// GMRS has the first six. The same number means the same design in every band.
-	static constexpr int kTypes = 8, kGmrsTypes = 6;
-	static int count(int64_t band) { return band == kBandGmrs ? kGmrsTypes : kTypes; }
+	// Only the amateur bands have the last two. The same number means the same
+	// design in every band.
+	static constexpr int kTypes = 8, kPlainTypes = 6;
+	static int count(int64_t band) { return band == kBand2m || band == kBand70cm ? kTypes : kPlainTypes; }
 	static const Type &type(int64_t band, int64_t index);
 
 	static double directivity(double n);
@@ -155,11 +157,24 @@ protected:
 	static void _bind_methods();
 
 public:
-	enum Band { BAND_2M, BAND_70CM, BAND_GMRS };
+	enum Band { BAND_2M, BAND_70CM, BAND_GMRS, BAND_MESHTASTIC, BAND_MESHCORE };
 	// HAM_REPEATER: everyone talks through a repeater on an amateur band.
-	enum Group { MAIN_462, INTERSTITIAL_462, INTERSTITIAL_467, MAIN_467, HAM_SIMPLEX, HAM_REPEATER };
+	// MESH_REPEATER: nodes may also reach each other through a repeating node.
+	enum Group { MAIN_462, INTERSTITIAL_462, INTERSTITIAL_467, MAIN_467, HAM_SIMPLEX, HAM_REPEATER, MESH_DIRECT, MESH_REPEATER };
 	enum Radio { HANDHELD, MOBILE, BASE, FIXED, REPEATER };
 	static constexpr int kChannels = 30;
+	// A mesh radio setting: how slowly (spreading factor) and how wide it sends.
+	struct Preset {
+		const char *name;
+		int spreading;
+		double khz, mhz;
+	};
+	static const Preset &preset(int64_t band, int64_t index);
+	static int preset_count(int64_t band);
+	static double preset_sensitivity(int64_t band, int64_t index);
+	static TypedArray<Dictionary> presets(int64_t band);
+	static bool mesh(int64_t band) { return is_mesh(band); }
+	static String mesh_note(int64_t band, int64_t index, bool through_repeater);
 	static int channel_group(int64_t index);
 	static double channel_mhz(int64_t index); // where everyone listens
 	static const char *radio_name(int64_t radio);
@@ -203,7 +218,11 @@ public:
 	FIELD(int64_t, channel, 16) // GMRS only. Ch 17, 462.6 MHz
 	FIELD(double, mhz_2m, 146.52)  // the national calling frequencies
 	FIELD(double, mhz_70cm, 446.0)
-	FIELD(bool, ham_repeater, false) // talk through a repeater on an amateur band
+	FIELD(double, mhz_meshtastic, 906.875) // where the first preset of each starts
+	FIELD(double, mhz_meshcore, 910.525)
+	FIELD(int64_t, meshtastic_preset, 0)
+	FIELD(int64_t, meshcore_preset, 0)
+	FIELD(bool, ham_repeater, false) // talk through a repeater, except on GMRS
 	FIELD(double, foliage_pct, 40.0)
 	FIELD(int64_t, tree_count, 1000)
 	FIELD(int64_t, vegetation, 2) // index into Vegetation's presets
@@ -220,7 +239,9 @@ public:
 	Ref<EnvSettings> copy() const;
 	double f_mhz() const; // where everyone listens
 	int64_t group() const;
-	bool through_repeater() const { return group() == Regulations::MAIN_467 || group() == Regulations::HAM_REPEATER; }
+	bool through_repeater() const { return group() == Regulations::MAIN_467 || group() == Regulations::HAM_REPEATER || group() == Regulations::MESH_REPEATER; }
+	int64_t mesh_preset() const { return band == kBandMeshcore ? meshcore_preset : meshtastic_preset; }
+	double own_sensitivity() const; // before noise
 	double stand() const;
 	double effective_sensitivity() const;
 	double enclosure_loss_db(int64_t kind) const;
@@ -253,6 +274,7 @@ public:
 	FIELD(Color, color, Color(1, 1, 1))
 	FIELD(int64_t, radio, Regulations::HANDHELD)
 	FIELD(double, watts, 5.0)
+	FIELD(double, mesh_watts, 0.16) // 22 dBm, the most a common LoRa chip puts out
 	FIELD(int64_t, antenna, 0)
 	FIELD(bool, gain_override, false)
 	FIELD(double, gain_dbi, -2.0) // used only when gain_override is on
@@ -291,6 +313,7 @@ public:
 	Vector3 axis() const;
 	double gain_toward(const Vector2 &flat_direction, double elevation) const;
 	void solve_pattern() { pattern_n = AntennaPattern::solve_n(peak_gain_dbi()); }
+	double watts_in_use() const { return is_mesh(band) ? mesh_watts : watts; }
 	double max_watts(int64_t group) const;
 	double tx_dbm(int64_t group) const;
 
@@ -497,7 +520,7 @@ private:
 	double short_margin = 0.0;
 	double confidence_margin() const;
 	bool mapped_town(const StationConfig &s) const;
-	static Dictionary through_repeater(const Dictionary &direct, const std::vector<Dictionary> &legs_a, const std::vector<Dictionary> &legs_b);
+	Dictionary through_repeater(const Dictionary &direct, const std::vector<Dictionary> &legs_a, const std::vector<Dictionary> &legs_b) const;
 };
 
 // Work shared out over all processor cores: begin(), poll done(), then finish().

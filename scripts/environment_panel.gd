@@ -12,6 +12,7 @@ var env := EnvSettings.new()
 var _foliage: UiKit.SliderRow
 var _foliage_note := UiKit.note()
 var _noise_note := UiKit.note()
+var _sensitivity: UiKit.SliderRow
 var _confidence: OptionButton
 var _percent: Array[UiKit.SliderRow] = []
 var _advanced := VBoxContainer.new()
@@ -43,11 +44,12 @@ func _ready() -> void:
 		show_noise()
 		changed.emit()), "Man-made noise: power lines, engines, chargers, LED lights and computers all leak radio noise. In busy places it can drown out signals the receiver could otherwise hear."))
 	add_child(_noise_note)
-	add_child(UiKit.slider("Receiver sensitivity: %d dBm", -125, -95, 1, env.sensitivity_dbm, func(v: float) -> void:
+	_sensitivity = UiKit.slider("Receiver sensitivity: %d dBm", -125, -95, 1, env.sensitivity_dbm, func(v: float) -> void:
 		env.sensitivity_dbm = v
 		show_noise()
 		changed.emit(),
-		"The weakest signal the radio can still turn into understandable audio. More negative = more sensitive."))
+		"The weakest signal the radio can still turn into understandable audio. More negative = more sensitive.")
+	add_child(_sensitivity)
 
 	UiKit.section(self, "Confidence")
 	_confidence = UiKit.options(EnvSettings.confidence_presets().map(func(p: Dictionary) -> String: return p["name"]), _matching_preset(), _on_confidence)
@@ -112,7 +114,9 @@ func show_woodland(veg: Vegetation) -> void:
 ## Noise depends on the frequency too, so main.gd calls this when that changes.
 func show_noise() -> void:
 	var rise := EnvSettings.noise_rise_db(env.noise, env.f_mhz())
-	_noise_note.text = "Noise raises the weakest usable signal by %.1f dB, to %.0f dBm. Assumption based on ITU-R P.372." % [rise, env.effective_sensitivity()]
+	var mesh := Regulations.mesh(env.band)
+	_sensitivity.visible = not mesh  # the preset sets it
+	_noise_note.text = ("The mesh preset sets the receiver's sensitivity. " if mesh else "") + "Noise raises the weakest usable signal by %.1f dB, to %.0f dBm. Assumption based on ITU-R P.372." % [rise, env.effective_sensitivity()]
 
 
 func _on_confidence(index: int) -> void:

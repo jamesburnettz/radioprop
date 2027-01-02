@@ -4,7 +4,7 @@
 
 # RadioProp
 
-**Terrain-based VHF/UHF radio propagation analysis for 2 m, 70 cm and GMRS.**
+**Terrain-based VHF/UHF radio propagation analysis for GMRS, 2 m, 70 cm, Meshtastic and MeshCore.**
 
 Longley-Rice (ITM) path loss, Fresnel clearance, foliage attenuation and link budgets
 on real 3D elevation data.
@@ -71,7 +71,10 @@ RadioProp stands on the work of others:
   the matching repeater channel (17 becomes 17R).
 - **2 meter** and **70 cm** amateur bands at any frequency you enter, including
   repeater offsets.
-- Handheld, mobile and base radios; every station starts at 5 W. GMRS power follows
+- **Meshtastic** and **MeshCore** (LoRa, 915 MHz, US settings): pick a preset and its
+  frequency and receiver sensitivity are filled in. Pairs link directly or through one
+  repeating node; longer chains of hops are not worked out.
+- Handheld, mobile and base radios; every station starts at 5 W (0.16 W on a mesh). GMRS power follows
   FCC limits; on the amateur bands the slider stops at 10 W for handhelds and 100 W
   for everything else.
 - Omnidirectional antennas for each band: rubber duck, 1/4, 1/2 and 5/8 wave,
@@ -185,6 +188,10 @@ downloaded.
 - **Standard** has a height every 100 ft, about 60 MB a tile (one degree, roughly
   55 x 69 miles). **High** has one every 34 ft, about 480 MB, US only: better for
   hilly land and for links that only just work.
+- **Choose the tiles** on the little map: click to add or remove, up to four. Tiles within
+  10 miles and the map on screen are picked to begin with. A map is a rectangle, so
+  corners fill in by themselves. Several High tiles are thinned to fit in memory (four:
+  about 60 ft between heights); the window says so.
 - A ZIP code leads to one point inside its area. ZIP codes for PO boxes or a single
   building are not in the list.
 - Files stay in the app's data folder and work offline. **Delete downloads not in
@@ -244,6 +251,9 @@ RadioProp only plans; it never transmits. On the air:
 
 - **GMRS** requires an FCC GMRS license (no exam).
 - **2 meter and 70 cm** require an amateur radio license.
+- **Meshtastic and MeshCore** need no license in the US (FCC Part 15), up to 1 W. The
+  rule also asks for at least 500 kHz of bandwidth (15.247(a)(2)); most default mesh
+  settings are narrower, and whether that is allowed is disputed.
 - Use a repeater only with its owner's permission.
 
 ## Building from source

@@ -291,6 +291,10 @@ static void woods_at(double f_mhz, int64_t preset, double &gamma, double &am) {
 		const double t = std::log(466.475 / maxf(f_mhz, 105.9)) / std::log(466.475 / 105.9);
 		gamma *= std::pow(0.04 / 0.12, t);
 		am *= std::pow(9.4 / 18.0, t);
+	} else if (f_mhz > 500.0) { // the same table's next column, 949 MHz: 0.17 dB/m and 26.5 dB
+		const double t = std::log(minf(f_mhz, 949.0) / 466.475) / std::log(949.0 / 466.475);
+		gamma *= std::pow(0.17 / 0.12, t);
+		am *= std::pow(26.5 / 18.0, t);
 	}
 }
 

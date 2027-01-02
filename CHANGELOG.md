@@ -9,9 +9,12 @@ All notable changes to RadioProp are listed here. The format follows
 ### Added
 - *Download terrain*: type a ZIP code or coordinates and the app fetches the right
   USGS elevation tiles and opens them. *Standard* (a height every 100 ft) or
-  *High* detail (every 34 ft). Tiles within 10 miles come along, and a new area can
-  be joined with the map on screen. Interrupted downloads carry on where they
+  *High* detail (every 34 ft). Interrupted downloads carry on where they
   stopped. Files are kept for offline use and can be deleted on the Terrain tab.
+- Choose up to four tiles to download on a little map. Those within 10 miles, and the
+  map on screen, are picked to begin with.
+- *Meshtastic* and *MeshCore* in the band list, with their US presets, 915 MHz
+  antennas, foliage loss, receiver sensitivity and power limit.
 - *Download that area* when a GPS pin is off the map. The pin drops by itself once
   the new map is loaded.
 

@@ -6,7 +6,8 @@ extends VBoxContainer
 signal changed                ## A setting of the selected station changed.
 signal band_changed(band: int)
 signal channel_changed(index: int)        ## GMRS
-signal frequency_changed(mhz: float)      ## Amateur bands
+signal preset_changed(index: int)         ## Mesh radios
+signal frequency_changed(mhz: float)      ## Any band but GMRS
 signal through_changed(on: bool)          ## Talk through a repeater
 signal platform_changed       ## Needs the station to be set down again.
 signal bubble_toggled
@@ -24,6 +25,8 @@ var _band: OptionButton
 var _band_note := UiKit.note()
 var _channel: OptionButton
 var _channel_row: Control
+var _preset: OptionButton
+var _preset_row: Control
 var _mhz: SpinBox
 var _mhz_row: Control
 var _mhz_note := UiKit.note()
@@ -63,6 +66,9 @@ func _ready() -> void:
 	_channel = UiKit.options(names, _env.channel, func(i: int) -> void: channel_changed.emit(i))
 	_channel_row = UiKit.row("Channel", _channel)
 	add_child(_channel_row)
+	_preset = UiKit.options([], -1, func(i: int) -> void: preset_changed.emit(i))
+	_preset_row = UiKit.row("Preset", _preset, "How slowly the radio sends. Slower reaches farther. Choosing one also fills in its usual US frequency.")
+	add_child(_preset_row)
 	_mhz = UiKit.number(0, 1000, 0.0025, 0, func(v: float) -> void:
 		if not _loading:
 			frequency_changed.emit(v))
@@ -92,7 +98,7 @@ func _ready() -> void:
 			person.config.show_bubble = on
 			bubble_toggled.emit(), "The View tab has the same switch for everyone.")
 	_body.add_child(_bubble)
-	_watts = _slide("Power: %.1f W", 0.1, 50, 0.1, func(v: float) -> void: person.config.watts = v, "Transmitter output. The legal limit for this channel and radio type is applied for you.")
+	_watts = _slide("Power: %.1f W", 0.1, 50, 0.1, func(v: float) -> void: person.config.set("mesh_watts" if Regulations.mesh(_env.band) else "watts", v), "Transmitter output. The legal limit for this channel and radio type is applied for you.")
 	_body.add_child(_rule)
 
 	UiKit.section(_body, "Antenna")
@@ -173,12 +179,19 @@ func show_band(env: EnvSettings) -> void:
 	_channel.select(env.channel)
 	_mhz_row.visible = not gmrs
 	_mhz_note.visible = not gmrs
+	var mesh := Regulations.mesh(env.band)
+	_preset_row.visible = mesh
+	_preset.clear()
+	for p in Regulations.presets(env.band):
+		_preset.add_item(p["name"])
+	if mesh:
+		_preset.select(env.meshcore_preset if env.band == Regulations.Band.BAND_MESHCORE else env.meshtastic_preset)
 	if not gmrs:
 		var edges := Regulations.band_edges(env.band)
 		_mhz.min_value = edges.x
 		_mhz.max_value = edges.y
 		_mhz.value = env.f_mhz()
-		_mhz_note.text = Regulations.frequency_note(env.band, env.f_mhz(), env.through_repeater())
+		_mhz_note.text = Regulations.mesh_note(env.band, _preset.selected, env.through_repeater()) if mesh else Regulations.frequency_note(env.band, env.f_mhz(), env.through_repeater())
 	_through.set_pressed_no_signal(env.through_repeater())
 	_antenna.clear()
 	for a in AntennaPattern.types(env.band):
@@ -233,8 +246,12 @@ func refresh() -> void:
 	var c := person.config
 	var limit := c.max_watts(group)
 	_watts.slide.editable = limit > 0.0
+	var mesh := Regulations.mesh(c.band)
+	_watts.template = "Power: %.2f W" if mesh else "Power: %.1f W"
+	_watts.slide.min_value = 0.01 if mesh else 0.1
+	_watts.slide.step = 0.01 if mesh else 0.1
 	_watts.slide.max_value = maxf(limit, 0.2)
-	_watts.show_value(minf(c.watts, limit))
+	_watts.show_value(minf(c.watts_in_use(), limit))
 	_rule.text = Regulations.describe(group, c.radio)
 	_gain.visible = c.gain_override
 	_gain.show_value(c.gain_dbi)
@@ -243,13 +260,13 @@ func refresh() -> void:
 	_cable_db.value = Cable.get_db_per_100ft(c.cable, _env.band)
 	_cable_db.editable = c.cable != 0
 	_cable_note.text = "Total loss %.1f dB%s: %.0f%% of the power reaches the antenna." % [c.feed_loss_db(),
-			" with %.1f dB for the duplexer" % StationConfig.duplexer_db() if c.is_repeater() else "", Cable.percent_delivered(c.feed_loss_db())]
+			" with %.1f dB for the duplexer" % StationConfig.duplexer_db() if c.is_repeater() and not mesh else "", Cable.percent_delivered(c.feed_loss_db())]
 	_clutter.visible = c.clutter_override
 	_body_loss.visible = c.radio == Regulations.Radio.HANDHELD and not c.has_outside_antenna()
 	var eirp := Propagation.eirp(c.tx_dbm(group), gain, c.feed_loss_db(), c.body_loss())
 	if is_finite(eirp):
 		var watts := pow(10.0, eirp / 10.0) / 1000.0
-		_summary.text = "Radiated power (EIRP): %.1f dBm = %.1f W\nAs ERP: %.1f dBm = %.1f W" % [eirp, watts, eirp - 2.15, watts / pow(10.0, 0.215)]
+		_summary.text = "Radiated power (EIRP): %.1f dBm = %.2f W\nAs ERP: %.1f dBm = %.2f W" % [eirp, watts, eirp - 2.15, watts / pow(10.0, 0.215)]
 	else:
 		_summary.text = "This station only listens on this channel."
 	_loading = false

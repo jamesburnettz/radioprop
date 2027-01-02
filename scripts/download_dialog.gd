@@ -18,13 +18,15 @@ var hide_gps := true:
 var _text := LineEdit.new()
 var _find: Button
 var _detail: OptionButton
-var _near: CheckButton
-var _keep: CheckButton
+var _tiles_note := UiKit.note("Click tiles to add or remove them, up to %d (north is up). A map is a rectangle, so corners fill in by themselves. Green outline: already on this computer." % UsgsTiles.MOST_CELLS)
+var _tiles := TilePicker.new()
 var _note := UiKit.note()
 var _bar := ProgressBar.new()
 var _downloader := TileDownloader.new()
 var _place := {}                ## Found by the last Find, or empty.
 var _plan := {}                 ## What to load: see _make_plan().
+var _picked: Array[Vector2i] = []  ## Tiles chosen by clicking. Empty: choose for the user.
+var _known := {}                ## Answers from USGS so far: [cell, detail] -> {"size", "tag"}, or {} for no tile.
 var _round := 0                 ## Counts lookups, so a late answer is dropped.
 var _busy := false              ## Downloading.
 var _began := 0
@@ -50,10 +52,9 @@ func _init() -> void:
 	box.add_child(UiKit.row("ZIP or GPS", search))
 	_detail = UiKit.options(DETAILS, 0, func(_i: int) -> void: _look_up())
 	box.add_child(UiKit.row("Detail", _detail, "High is better for hilly land and for links that only just work. It is a much larger download and only covers the US."))
-	_near = UiKit.toggle("Include tiles within 10 miles", true, func(_on: bool) -> void: _look_up(), "Tiles are one degree across. Near an edge, the map would otherwise stop close by.")
-	box.add_child(_near)
-	_keep = UiKit.toggle("Join with the map on screen", true, func(_on: bool) -> void: _look_up(), "Makes one map of both.")
-	box.add_child(_keep)
+	box.add_child(_tiles_note)
+	_tiles.tile_clicked.connect(_on_tile_clicked)
+	box.add_child(_tiles)
 	_note.custom_minimum_size = Vector2(480, 60)
 	box.add_child(_note)
 	_bar.custom_minimum_size.y = 22
@@ -67,8 +68,7 @@ func _init() -> void:
 ## Opens the window. With text, also looks that up.
 func open(text: String = "") -> void:
 	_text.text = text
-	_keep.set_pressed_no_signal(true)
-	_near.set_pressed_no_signal(true)
+	_known = {}
 	_forget_place()
 	_set_busy(false)
 	var current := UsgsTiles.cells_in(open_files.call())
@@ -85,7 +85,8 @@ func _forget_place() -> void:
 	_downloader.cancel()
 	_place = {}
 	_plan = {}
-	_keep.hide()
+	_picked = []
+	_show_tiles(false)
 	_say("", false)
 	_show_plan()
 
@@ -99,6 +100,29 @@ func _on_find() -> void:
 		_say(found["error"], true)
 		return
 	_place = found
+	_look_up()
+
+
+func _show_tiles(on: bool) -> void:
+	_tiles.visible = on
+	_tiles_note.visible = on
+	if visible:
+		reset_size.call_deferred()  # back to small when the tiles go
+		move_to_center.call_deferred()
+
+
+func _on_tile_clicked(cell: Vector2i) -> void:
+	if _busy or _place.is_empty() or cell in _tiles.none:
+		return
+	var home := UsgsTiles.cell_at(_place["lat"], _place["lon"])
+	if cell == home:
+		_say("Your place is in that tile, so it stays.", false)
+		return
+	var now := UsgsTiles.after_click(_tiles.chosen, cell, home, _place["lat"], _place["lon"])
+	if now == _tiles.chosen:
+		_say("That would take more than %d tiles. Click a blue one to remove it first." % UsgsTiles.MOST_CELLS, true)
+		return
+	_picked = now
 	_look_up()
 
 
@@ -126,53 +150,92 @@ func _look_up() -> void:
 	_show_plan()
 
 
+## The tiles to start with: the one the place is in, those within 10 miles of it,
+## and the map on screen if one map can hold both.
+func _suggest(current: Dictionary) -> Array[Vector2i]:
+	var cells := UsgsTiles.cells_near(_place["lat"], _place["lon"], UsgsTiles.NEARBY_M)
+	var both := cells.duplicate()
+	for cell: Vector2i in current:
+		if cell not in both:
+			both.append(cell)
+	both = UsgsTiles.block(both)
+	return both if both.size() <= UsgsTiles.MOST_CELLS else cells
+
+
+## The file that holds a tile, if it is on this computer, or "".
+func _path_here(cell: Vector2i, detail: UsgsTiles.Detail, current: Dictionary) -> String:
+	if current.has(cell) and current[cell]["detail"] >= detail:
+		return current[cell]["path"]
+	var kept := UsgsTiles.kept_at(cell, detail)
+	return kept if FileAccess.file_exists(kept) else ""
+
+
 ## {"have": paths already here, "get": files for TileDownloader.fetch(),
-## "cells"}, or {"error"}.
+## "cells", "detail", "left_out": USGS lacks some that were wanted}, or {"error"}.
 func _make_plan() -> Dictionary:
+	var mine := _round
 	var lat: float = _place["lat"]
 	var lon: float = _place["lon"]
 	var detail := _detail.selected as UsgsTiles.Detail
 	var home := UsgsTiles.cell_at(lat, lon)
-	var alone := UsgsTiles.cells_near(lat, lon, UsgsTiles.NEARBY_M if _near.button_pressed else 0.0)
 	var current := UsgsTiles.cells_in(open_files.call())
-	var cells := alone
-	var extra: Array = current.keys().filter(func(c: Vector2i) -> bool: return c not in alone)
-	_keep.hide()
-	if not extra.is_empty():
-		var both: Array[Vector2i] = alone.duplicate()
-		both.assign(alone + extra)
-		both = UsgsTiles.block(both)
-		if both.size() <= UsgsTiles.MOST_CELLS:
-			_keep.show()
-			if _keep.button_pressed:
-				cells = both
+	var cells := _picked if not _picked.is_empty() else _suggest(current)
+	_tiles.home = home
+	_tiles.spot = Vector2(lon - home.y, home.x - lat)
+	_tiles.chosen = cells
+	_tiles.here = []
+	_tiles.none = []
 	var here := {}
+	for row in range(-TilePicker.REACH, TilePicker.REACH + 1):
+		for column in range(-TilePicker.REACH, TilePicker.REACH + 1):
+			var cell := home + Vector2i(row, column)
+			var path := _path_here(cell, detail, current)
+			if not path.is_empty():
+				here[cell] = path
+				_tiles.here.append(cell)
+	_mark_missing(detail)
+	_tiles.queue_redraw()
 	var ask: Array[Vector2i] = []
 	for cell in cells:
-		if current.has(cell) and current[cell]["detail"] >= detail:
-			here[cell] = current[cell]["path"]
-		elif FileAccess.file_exists(UsgsTiles.kept_at(cell, detail)):
-			here[cell] = UsgsTiles.kept_at(cell, detail)
-		else:
+		if not here.has(cell) and not _known.has([cell, detail]):
 			ask.append(cell)
-	var answer := await _downloader.look_up(ask, detail)
-	if answer.has("error"):
-		return answer
-	var missing: Array[Vector2i] = answer["missing"]
+	if not ask.is_empty():
+		var answer := await _downloader.look_up(ask, detail)
+		if mine != _round:
+			return {}
+		if answer.has("error"):
+			return answer
+		for cell in ask:
+			_known[[cell, detail]] = answer["found"].get(cell, {})
+	var missing: Array[Vector2i] = []
+	for cell in cells:
+		if not here.has(cell) and _known[[cell, detail]].is_empty():
+			missing.append(cell)
 	if home in missing:
+		_show_tiles(false)
 		return {"error": "USGS has no high-detail data there. Choose Standard." if detail == UsgsTiles.Detail.HIGH
 				else "USGS has no elevation data there. It may be open sea."}
 	if not missing.is_empty():
 		cells = UsgsTiles.largest_block(cells, missing, home, lat, lon)
+		_tiles.chosen = cells
+	_mark_missing(detail)
+	_tiles.queue_redraw()
+	_show_tiles(true)
 	var have: Array[String] = []
 	var wanted: Array[Dictionary] = []
 	for cell in cells:
 		if here.has(cell):
 			have.append(here[cell])
 		else:
-			var f: Dictionary = answer["found"][cell]
+			var f: Dictionary = _known[[cell, detail]]
 			wanted.append({"url": UsgsTiles.url(cell, detail), "path": UsgsTiles.kept_at(cell, detail), "size": f["size"], "tag": f["tag"]})
-	return {"have": have, "get": wanted, "cells": cells, "detail": detail}
+	return {"have": have, "get": wanted, "cells": cells, "detail": detail, "left_out": not missing.is_empty()}
+
+
+func _mark_missing(detail: UsgsTiles.Detail) -> void:
+	for key: Array in _known:
+		if key[1] == detail and _known[key].is_empty() and key[0] not in _tiles.none and key[0] not in _tiles.here:
+			_tiles.none.append(key[0])
 
 
 func _bytes() -> int:
@@ -185,6 +248,8 @@ func _bytes() -> int:
 ## Puts the plan in words and sets the button to match.
 func _show_plan() -> void:
 	var ok := get_ok_button()
+	_tiles.names = not hide_gps
+	_tiles.queue_redraw()
 	ok.disabled = _plan.is_empty() or _busy
 	ok.text = "Download"
 	if _plan.is_empty() or _busy:
@@ -201,8 +266,11 @@ func _show_plan() -> void:
 		ok.text = "Download (%s)" % UsgsTiles.megabytes(_bytes())
 		text += " %d file%s to download" % [wanted.size(), "" if wanted.size() == 1 else "s"]
 		text += ", %d already here." % _plan["have"].size() if not _plan["have"].is_empty() else "."
-	if _plan["detail"] == UsgsTiles.Detail.HIGH and cells.size() > 1:
-		text += " Several high-detail tiles together are thinned a little to fit in memory."
+	if _plan["left_out"]:
+		text += " USGS has no tile for part of that area, so it is left out."
+	var feet := UsgsTiles.spacing_ft(cells.size(), _plan["detail"], _place["lat"])
+	if feet > UsgsTiles.SPACING_FT[_plan["detail"]] * 1.05:
+		text += " To fit in memory, this many high-detail tiles are thinned to a height about every %d ft." % roundi(feet)
 	_say(text, false)
 
 
@@ -215,7 +283,8 @@ func _set_busy(on: bool) -> void:
 	_busy = on
 	_bar.visible = on
 	_text.editable = not on
-	for b: BaseButton in [_find, _detail, _near, _keep]:
+	_tiles.locked = on
+	for b: BaseButton in [_find, _detail]:
 		b.disabled = on
 	set_process(on)
 

@@ -126,6 +126,7 @@ func _ready() -> void:
 		_mark_stale()
 		_wood_timer.start())
 	ui.station.band_changed.connect(_on_band)
+	ui.station.preset_changed.connect(_on_preset)
 	ui.station.channel_changed.connect(_on_channel)
 	ui.station.frequency_changed.connect(_on_frequency)
 	ui.station.through_changed.connect(_talk_through)
@@ -663,6 +664,7 @@ func add_repeater(x: float, z: float) -> Person:
 	if not env.through_repeater():
 		_talk_through(true)
 		ui.set_status("Everyone is now on %s, to use the repeater." % Regulations.channels()[env.channel]["name"] if env.band == Regulations.Band.BAND_GMRS
+				else "Nodes can now reach each other through it as well." if Regulations.mesh(env.band)
 				else "Everyone now talks through the repeater. Enter its output frequency on the Station tab.")
 	return p
 
@@ -744,11 +746,22 @@ func _on_channel(index: int) -> void:
 
 
 func _on_frequency(mhz: float) -> void:
-	if ui.environment.env.band == Regulations.Band.BAND_2M:
-		ui.environment.env.mhz_2m = mhz
-	else:
-		ui.environment.env.mhz_70cm = mhz
+	var env := ui.environment.env
+	match env.band:
+		Regulations.Band.BAND_2M: env.mhz_2m = mhz
+		Regulations.Band.BAND_70CM: env.mhz_70cm = mhz
+		Regulations.Band.BAND_MESHTASTIC: env.mhz_meshtastic = mhz
+		Regulations.Band.BAND_MESHCORE: env.mhz_meshcore = mhz
 	_on_frequency_moved()
+
+
+func _on_preset(index: int) -> void:
+	var env := ui.environment.env
+	if env.band == Regulations.Band.BAND_MESHCORE:
+		env.meshcore_preset = index
+	else:
+		env.meshtastic_preset = index
+	_on_frequency(Regulations.presets(env.band)[index]["mhz"])
 
 
 func _talk_through(on: bool) -> void:

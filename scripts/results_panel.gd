@@ -101,7 +101,7 @@ static func row_text(r: Dictionary) -> PackedStringArray:
 	if los["status"] == LineOfSight.Status.BLOCKED:
 		sight += ", %s hill at %s" % [Units.feet(los["above_line_m"]), Units.distance(los["worst_index"] * r["step_m"])]
 	var cells := PackedStringArray([
-		"%s - %s" % [r["a"], r["b"]] + (" by %s" % r["via"] if r.has("via") else ""),
+		"%s - %s" % [r["a"], r["b"]] + (" by %s" % r["via"] if r.get("via", "") != "" else " direct" if r.has("via") else ""),
 		Units.distance(r["distance_m"], 2),
 		"%s / %s" % [_dbm(r["dbm_at_b"]), _dbm(r["dbm_at_a"])],
 		"%s / %s" % [_dbm(r["margin_ab"]), _dbm(r["margin_ba"])],

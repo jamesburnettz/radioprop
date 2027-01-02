@@ -12,6 +12,8 @@ const MOST_CELLS := 4           ## More than this would be thinned out too much.
 const NEARBY_M := 10.0 * Units.METERS_PER_MILE  ## Tiles this close to a place are worth having too.
 const FOLDER := "user://tiles"
 const SERIES: Array[String] = ["1", "13"]
+const SPACING_FT: Array[float] = [101.0, 34.0]
+const MOST_SAMPLES := 120.0e6   ## kMaxSamples in native/src/model.hpp: more are thinned out.
 
 ## The folder the newest tiles are in. The tests put their own server here.
 static var server := "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation"
@@ -111,6 +113,24 @@ static func largest_block(cells: Array[Vector2i], missing: Array[Vector2i], home
 				best = tried
 				best_room = room
 	return best
+
+
+## The tiles to have after clicking one: a new one joins, along with any others
+## that make the map a full rectangle, and a chosen one goes. The one with the
+## place in it always stays. Unchanged if it would take more than MOST_CELLS.
+static func after_click(chosen: Array[Vector2i], clicked: Vector2i, home: Vector2i, lat: float, lon: float) -> Array[Vector2i]:
+	if clicked == home:
+		return chosen
+	if clicked in chosen:
+		return largest_block(chosen, [clicked], home, lat, lon)
+	var more := block(chosen + ([clicked] as Array[Vector2i]))
+	return more if more.size() <= MOST_CELLS else chosen
+
+
+## About how far apart the heights are in a map of so many tiles, in feet.
+static func spacing_ft(count: int, detail: Detail, lat: float) -> float:
+	var across := 364800.0 / SPACING_FT[detail]  # feet in a degree
+	return SPACING_FT[detail] * sqrt(maxf(count * across * across * cos(deg_to_rad(lat)) / MOST_SAMPLES, 1.0))
 
 
 ## Which cells these files hold, going by their names: cell -> {path, detail}.

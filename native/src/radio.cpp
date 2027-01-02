@@ -1,4 +1,5 @@
 // Radio math, antennas, cable, FCC rules and the settings that go with them.
+#include <iterator>
 #include "bind.hpp"
 
 #include <godot_cpp/classes/file_access.hpp>
@@ -193,7 +194,7 @@ void LineOfSight::_bind_methods() {
 // directivity below 0 dBi, so an antenna rated lower than that (a rubber duck)
 // gets n = 0 and the rest of the shortfall is treated as heat lost in the antenna.
 
-double band_mhz(int64_t band) { return band == kBand2m ? 146.0 : (band == kBand70cm ? 446.0 : 462.6); }
+double band_mhz(int64_t band) { return is_mesh(band) ? 915.0 : band == kBand2m ? 146.0 : (band == kBand70cm ? 446.0 : 462.6); }
 
 // Typical physical lengths and gains. needs_plane marks designs that use the
 // ground plane as the missing half of the antenna. Antennas for 2 meters are about
@@ -224,6 +225,20 @@ static const AntennaPattern::Type kAntennas[kBands][AntennaPattern::kTypes] = {
 			{ "5/8 wave", 0.40, 3.5, true },
 			{ "Collinear", 1.0, 6.0, false },
 			{ "High-gain collinear", 2.0, 9.0, false } },
+	{ // Meshtastic, 915 MHz
+			{ "Stubby / rubber duck", 0.05, -2.0, false },
+			{ "1/4 wave", 0.078, 2.0, true },
+			{ "1/2 wave", 0.16, 2.15, false },
+			{ "5/8 wave", 0.20, 3.5, true },
+			{ "Collinear", 0.6, 5.8, false },
+			{ "High-gain collinear", 1.0, 8.0, false } },
+	{ // MeshCore, the same
+			{ "Stubby / rubber duck", 0.05, -2.0, false },
+			{ "1/4 wave", 0.078, 2.0, true },
+			{ "1/2 wave", 0.16, 2.15, false },
+			{ "5/8 wave", 0.20, 3.5, true },
+			{ "Collinear", 0.6, 5.8, false },
+			{ "High-gain collinear", 1.0, 8.0, false } },
 };
 
 // Simplified ground plane effects (assumptions, not from a standard). Without its
@@ -421,6 +436,7 @@ void Cable::_bind_methods() {
 // eCFR.gov as of 2026-12-14. Check current FCC rules; regulations change.
 // Amateur bands: 47 CFR 97.301(a) (band edges, ITU Region 2), 97.205(b) (where
 // repeaters may work) and 97.313 (power), read from eCFR.gov on 2026-12-17.
+// Mesh radios: 47 CFR 15.247(b)(3) and (4), read 2026-12-27.
 
 static const char *const kRadioNames[] = { "Handheld", "Mobile", "Base", "Fixed", "Repeater" };
 
@@ -431,11 +447,76 @@ constexpr double kHandheldTypicalW = 5.0;
 // the power slider stops.
 constexpr double kHamHandheldW = 10.0;
 constexpr double kHamMostW = 100.0;
+constexpr double kMeshW = 1.0;
 
-TypedArray<String> Regulations::band_names() { return strings({ "2 Meter", "70 CM", "GMRS" }); }
+// LoRa presets for the US. Meshtastic: its "Radio Settings" page and firmware; the
+// frequency is the slot a new device picks, from a hash of the preset's name.
+// MeshCore: its FAQ for the first one; communities also use the others.
+static const Regulations::Preset kMeshtastic[] = {
+	{ "Long Fast", 11, 250, 906.875 },
+	{ "Long Turbo", 11, 500, 908.75 },
+	{ "Long Moderate", 11, 125, 902.6875 },
+	{ "Medium Slow", 10, 250, 914.875 },
+	{ "Medium Fast", 9, 250, 913.125 },
+	{ "Medium Turbo", 9, 500, 925.25 },
+	{ "Short Slow", 8, 250, 920.625 },
+	{ "Short Fast", 7, 250, 918.875 },
+	{ "Short Turbo", 7, 500, 926.75 },
+};
+static const Regulations::Preset kMeshcore[] = {
+	{ "USA/Canada (recommended)", 7, 62.5, 910.525 },
+	{ "SF8, 62.5 kHz", 8, 62.5, 910.525 },
+	{ "SF9, 62.5 kHz", 9, 62.5, 910.525 },
+	{ "SF10, 250 kHz", 10, 250, 910.525 },
+	{ "SF11, 250 kHz", 11, 250, 910.525 },
+};
+
+int Regulations::preset_count(int64_t band) { return band == kBandMeshcore ? std::size(kMeshcore) : std::size(kMeshtastic); }
+
+const Regulations::Preset &Regulations::preset(int64_t band, int64_t index) {
+	return (band == kBandMeshcore ? kMeshcore : kMeshtastic)[clampl(index, 0, preset_count(band) - 1)];
+}
+
+// Weakest signal a LoRa receiver can read (dBm): thermal noise in the bandwidth, a
+// 6 dB noise figure, and the signal-to-noise ratio each spreading factor needs,
+// from -7.5 dB at SF7 down 2.5 dB a step (Semtech SX1262 datasheet).
+double Regulations::preset_sensitivity(int64_t band, int64_t index) {
+	const Preset &p = preset(band, index);
+	return -174.0 + 10.0 * prop::log10(p.khz * 1000.0) + 6.0 - 7.5 - 2.5 * (p.spreading - 7);
+}
+
+TypedArray<Dictionary> Regulations::presets(int64_t band) {
+	TypedArray<Dictionary> list;
+	for (int k = 0; is_mesh(band) && k < preset_count(band); k++) {
+		Dictionary d;
+		d["name"] = String(preset(band, k).name);
+		d["mhz"] = preset(band, k).mhz;
+		d["dbm"] = preset_sensitivity(band, k);
+		list.push_back(d);
+	}
+	return list;
+}
+
+String Regulations::mesh_note(int64_t band, int64_t index, bool through_repeater) {
+	const Preset &p = preset(band, index);
+	String text = vformat("Spreading factor %d, %s kHz wide: hears signals down to about %d dBm. Every node needs the same preset and frequency.",
+			p.spreading, String::num(p.khz, 1).trim_suffix(".0"), (int64_t)std::llround(preset_sensitivity(band, index)));
+	if (through_repeater) {
+		text += " Each pair uses the better of the direct path and one repeater. Longer chains of hops are not worked out.";
+	}
+	if (p.khz < 500.0) {
+		text += " FCC rule 15.247(a)(2) asks for at least 500 kHz; whether narrower mesh settings are allowed is disputed.";
+	}
+	return text;
+}
+
+TypedArray<String> Regulations::band_names() { return strings({ "2 Meter", "70 CM", "GMRS", "Meshtastic (915 MHz)", "MeshCore (915 MHz)" }); }
 
 // Lowest and highest frequency (MHz).
 Vector2 Regulations::band_edges(int64_t band) {
+	if (is_mesh(band)) {
+		return Vector2(902, 928);
+	}
 	return band == kBand2m ? Vector2(144, 148) : (band == kBand70cm ? Vector2(420, 450) : Vector2(462.55f, 467.725f));
 }
 
@@ -485,6 +566,9 @@ String Regulations::note(int64_t band) {
 	if (band == kBand70cm) {
 		return "Needs an amateur (ham) license. Near some military sites the limit is 50 W (97.313(f)). " + check;
 	}
+	if (is_mesh(band)) {
+		return "US settings. No license needed (FCC Part 15). " + check;
+	}
 	return check;
 }
 
@@ -516,6 +600,7 @@ bool Regulations::may_transmit(int64_t group, int64_t radio) {
 		case INTERSTITIAL_467:
 			return radio == HANDHELD;
 		case HAM_REPEATER:
+		case MESH_REPEATER:
 			return true;
 		case MAIN_467:
 			// A repeater listens here and transmits on the paired 462 channel. A
@@ -535,6 +620,9 @@ double Regulations::max_watts(int64_t group, int64_t radio, double net_gain_dbd)
 	if (group == HAM_SIMPLEX || group == HAM_REPEATER) {
 		return radio == HANDHELD ? kHamHandheldW : kHamMostW;
 	}
+	if (group == MESH_DIRECT || group == MESH_REPEATER) { // a dB less for each dB over 6 dBi
+		return kMeshW * minf(1.0, std::pow(10.0, (6.0 - 2.15 - net_gain_dbd) / 10.0));
+	}
 	const double typical = radio == HANDHELD ? kHandheldTypicalW : 50.0;
 	switch (group) {
 		case INTERSTITIAL_462:
@@ -547,7 +635,7 @@ double Regulations::max_watts(int64_t group, int64_t radio, double net_gain_dbd)
 
 String Regulations::describe(int64_t group, int64_t radio) {
 	if (!may_transmit(group, radio)) {
-		if (radio == REPEATER && group == HAM_SIMPLEX) {
+		if (radio == REPEATER && (group == HAM_SIMPLEX || group == MESH_DIRECT)) {
 			return "Off: turn on Talk through a repeater, above, to use it.";
 		}
 		if (radio == REPEATER) {
@@ -562,6 +650,9 @@ String Regulations::describe(int64_t group, int64_t radio) {
 			text += " You transmit on the repeater's input and hear its output.";
 		}
 		return text;
+	}
+	if (group == MESH_DIRECT || group == MESH_REPEATER) {
+		return "Most boards send 0.16 W (22 dBm). Limit: 1 W, and less with more than 6 dBi of antenna after cable loss (15.247(b)).";
 	}
 	if (group == INTERSTITIAL_462) {
 		return "Limit: 5 W ERP (95.1767(b)). Antenna gain and cable loss count toward ERP.";
@@ -586,6 +677,10 @@ void Regulations::_bind_methods() {
 	BIND_ENUM_CONSTANT(BAND_2M);
 	BIND_ENUM_CONSTANT(BAND_70CM);
 	BIND_ENUM_CONSTANT(BAND_GMRS);
+	BIND_ENUM_CONSTANT(BAND_MESHTASTIC);
+	BIND_ENUM_CONSTANT(BAND_MESHCORE);
+	BIND_ENUM_CONSTANT(MESH_DIRECT);
+	BIND_ENUM_CONSTANT(MESH_REPEATER);
 	BIND_ENUM_CONSTANT(HAM_SIMPLEX);
 	BIND_ENUM_CONSTANT(HAM_REPEATER);
 	BIND_ENUM_CONSTANT(MAIN_462);
@@ -603,6 +698,9 @@ void Regulations::_bind_methods() {
 	STATIC(Regulations, band_edges, "band");
 	STATIC(Regulations, note, "band");
 	STATIC(Regulations, frequency_note, "band", "mhz", "through_repeater");
+	STATIC(Regulations, presets, "band");
+	STATIC(Regulations, mesh, "band");
+	STATIC(Regulations, mesh_note, "band", "index", "through_repeater");
 	STATIC(Regulations, partner, "index", "want_repeater");
 	STATIC(Regulations, describe, "group", "radio");
 #ifdef RADIOPROP_TEST_API
@@ -619,6 +717,10 @@ Ref<EnvSettings> EnvSettings::copy() const {
 	e->channel = channel;
 	e->mhz_2m = mhz_2m;
 	e->mhz_70cm = mhz_70cm;
+	e->mhz_meshtastic = mhz_meshtastic;
+	e->mhz_meshcore = mhz_meshcore;
+	e->meshtastic_preset = meshtastic_preset;
+	e->meshcore_preset = meshcore_preset;
 	e->ham_repeater = ham_repeater;
 	e->foliage_pct = foliage_pct;
 	e->tree_count = tree_count;
@@ -636,6 +738,9 @@ Ref<EnvSettings> EnvSettings::copy() const {
 }
 
 double EnvSettings::f_mhz() const {
+	if (is_mesh(band)) {
+		return band == kBandMeshcore ? mhz_meshcore : mhz_meshtastic;
+	}
 	return band == kBand2m ? mhz_2m : (band == kBand70cm ? mhz_70cm : Regulations::channel_mhz(channel));
 }
 
@@ -644,14 +749,20 @@ int64_t EnvSettings::group() const {
 	if (band == kBandGmrs) {
 		return Regulations::channel_group(channel);
 	}
+	if (is_mesh(band)) {
+		return ham_repeater ? Regulations::MESH_REPEATER : Regulations::MESH_DIRECT;
+	}
 	return ham_repeater ? Regulations::HAM_REPEATER : Regulations::HAM_SIMPLEX;
 }
 
 // How much of the mapped woodland is really filled with trees.
 double EnvSettings::stand() const { return clampd(tree_count / 1000.0, 0.0, 1.0); }
 
+// Mesh radios: set by the preset. Others: the slider.
+double EnvSettings::own_sensitivity() const { return is_mesh(band) ? Regulations::preset_sensitivity(band, mesh_preset()) : sensitivity_dbm; }
+
 // Weakest usable signal after local radio noise is taken into account.
-double EnvSettings::effective_sensitivity() const { return sensitivity_dbm + noise_rise_db(noise, f_mhz()); }
+double EnvSettings::effective_sensitivity() const { return own_sensitivity() + noise_rise_db(noise, f_mhz()); }
 
 // How much man-made noise raises the receiver's noise floor (dB).
 //
@@ -716,6 +827,10 @@ Dictionary EnvSettings::limits() {
 	d["channel"] = range_of(0, Regulations::kChannels - 1);
 	d["mhz_2m"] = range_of(144, 148);
 	d["mhz_70cm"] = range_of(420, 450);
+	d["mhz_meshtastic"] = range_of(902, 928);
+	d["mhz_meshcore"] = range_of(902, 928);
+	d["meshtastic_preset"] = range_of(0, Regulations::preset_count(kBandMeshtastic) - 1);
+	d["meshcore_preset"] = range_of(0, Regulations::preset_count(kBandMeshcore) - 1);
 	d["foliage_pct"] = range_of(0, 100);
 	d["tree_count"] = range_of(0, 2000);
 	d["vegetation"] = range_of(0, Vegetation::kPresets - 1);
@@ -775,6 +890,10 @@ void EnvSettings::_bind_methods() {
 	BIND(EnvSettings, Variant::INT, channel);
 	BIND(EnvSettings, Variant::FLOAT, mhz_2m);
 	BIND(EnvSettings, Variant::FLOAT, mhz_70cm);
+	BIND(EnvSettings, Variant::FLOAT, mhz_meshtastic);
+	BIND(EnvSettings, Variant::FLOAT, mhz_meshcore);
+	BIND(EnvSettings, Variant::INT, meshtastic_preset);
+	BIND(EnvSettings, Variant::INT, meshcore_preset);
 	BIND(EnvSettings, Variant::BOOL, ham_repeater);
 	BIND(EnvSettings, Variant::FLOAT, foliage_pct);
 	BIND(EnvSettings, Variant::INT, tree_count);
@@ -815,6 +934,7 @@ Ref<StationConfig> StationConfig::copy() const {
 	s->color = color;
 	s->radio = radio;
 	s->watts = watts;
+	s->mesh_watts = mesh_watts;
 	s->antenna = antenna;
 	s->gain_override = gain_override;
 	s->gain_dbi = gain_dbi;
@@ -852,6 +972,7 @@ void StationConfig::use_band(int64_t to) {
 void StationConfig::apply_defaults(int64_t kind) {
 	radio = kind;
 	watts = 5.0;
+	mesh_watts = 0.16;
 	gain_override = false;
 	tilt_deg = 0.0;
 	switch (kind) {
@@ -903,7 +1024,7 @@ double StationConfig::uptilt() const {
 	return on_roof ? radians(kRoofUptiltDeg) : 0.0;
 }
 
-double StationConfig::feed_loss_db() const { return Cable::loss_db(cable, cable_ft, connectors, band) + (is_repeater() ? kDuplexer : 0.0); }
+double StationConfig::feed_loss_db() const { return Cable::loss_db(cable, cable_ft, connectors, band) + (is_repeater() && !is_mesh(band) ? kDuplexer : 0.0); }
 
 double StationConfig::body_loss() const { return radio == Regulations::HANDHELD && !has_outside_antenna() ? body_loss_db : 0.0; }
 
@@ -934,13 +1055,14 @@ double StationConfig::max_watts(int64_t group) const {
 }
 
 // Transmitter output after the legal cap, dBm. -INF if it may not transmit.
-double StationConfig::tx_dbm(int64_t group) const { return prop::watts_to_dbm(minf(watts, max_watts(group))); }
+double StationConfig::tx_dbm(int64_t group) const { return prop::watts_to_dbm(minf(watts_in_use(), max_watts(group))); }
 
 // Allowed values, for settings read back from a file.
 Dictionary StationConfig::limits() {
 	Dictionary d;
 	d["radio"] = range_of(0, Regulations::REPEATER);
 	d["watts"] = range_of(0.1, 100);
+	d["mesh_watts"] = range_of(0.01, 1);
 	d["antenna"] = range_of(0, AntennaPattern::kTypes - 1);
 	d["gain_dbi"] = range_of(-8, 12);
 	d["ground_plane"] = range_of(0, 2);
@@ -963,6 +1085,8 @@ void StationConfig::_bind_methods() {
 	BIND(StationConfig, Variant::COLOR, color);
 	BIND(StationConfig, Variant::INT, radio);
 	BIND(StationConfig, Variant::FLOAT, watts);
+	BIND(StationConfig, Variant::FLOAT, mesh_watts);
+	ClassDB::bind_method(D_METHOD("watts_in_use"), &StationConfig::watts_in_use);
 	BIND(StationConfig, Variant::INT, antenna);
 	BIND(StationConfig, Variant::BOOL, gain_override);
 	BIND(StationConfig, Variant::FLOAT, gain_dbi);
