@@ -61,8 +61,10 @@ var _stale := false
 var _changed_while_running := false
 var _placing := false
 var _placing_repeater := false
+var _pressed := false           ## The left button went down on the map and is still down.
 var _press_at := Vector2.INF
 var _press_person: Person
+var _press_on_person := false
 var _dragging := false
 var _wood_timer := Timer.new()
 var _fresnel := Node3D.new()
@@ -798,44 +800,61 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
 		get_viewport().gui_release_focus()
-		if _placing or _placing_repeater:
-			var hit := camera.ground_under(event.position)
-			if hit.is_finite() and _placing_repeater:
-				add_repeater(hit.x, hit.z)
-				_set_placing(false)
-			elif hit.is_finite():
-				add_person(hit.x, hit.z)
-			else:
-				ui.set_status("That is off the edge of the map. Click on the terrain.", true)
-			return
+		_pressed = true
+		_dragging = false
 		_press_at = event.position
-		_press_person = ui.overlay.person_at(event.position)
-		if _press_person != null:
+		_press_person = ui.overlay.person_at(event.position) if not _placing and not _placing_repeater else null
+		_press_on_person = _press_person != null
+		if _press_on_person:
 			select(_press_person, true)
-		else:
-			var k := ui.overlay.link_at(event.position)
-			if k >= 0:
-				ui.results.show()
-				ui.results.select(k)
 
 
-# Dragging is followed here so it carries on over panels and always ends.
+# Dragging is followed here so it carries on over panels and always ends. A drag
+# that starts on a station moves it; any other slides the map. Only a press that
+# never became a drag counts as a click on the map.
 func _input(event: InputEvent) -> void:
-	if _press_person == null or not is_instance_valid(_press_person):
+	if not _pressed:
+		return
+	if _press_on_person and not is_instance_valid(_press_person):  # deleted meanwhile
+		_pressed = false
 		return
 	if event is InputEventMouseMotion:
 		if not _dragging and event.position.distance_to(_press_at) > DRAG_START_PX:
 			_dragging = true
-		if _dragging:
+			if not _press_on_person and _on_map_view():
+				camera.start_pan()
+		if _dragging and _press_on_person:
 			var hit := camera.ground_under(event.position)
 			if hit.is_finite():
 				_press_person.hold_at(hit.x, hit.z)
 				_mark_stale()
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
-		if _dragging and _press_person.held:
-			_press_person.drop_at(_press_person.position.x, _press_person.position.z)
+		_pressed = false
+		if _press_on_person:
+			if _dragging and _press_person.held:
+				_press_person.drop_at(_press_person.position.x, _press_person.position.z)
+		elif not _dragging and terrain.data != null and _on_map_view():
+			_click_map(_press_at)
 		_dragging = false
 		_press_person = null
+
+
+## A click on the map itself: puts down what is being placed, or picks a link.
+func _click_map(at: Vector2) -> void:
+	if _placing or _placing_repeater:
+		var hit := camera.ground_under(at)
+		if hit.is_finite() and _placing_repeater:
+			add_repeater(hit.x, hit.z)
+			_set_placing(false)
+		elif hit.is_finite():
+			add_person(hit.x, hit.z)
+		else:
+			ui.set_status("That is off the edge of the map. Click on the terrain.", true)
+		return
+	var k := ui.overlay.link_at(at)
+	if k >= 0:
+		ui.results.show()
+		ui.results.select(k)
 
 
 func _on_key(key: Key) -> void:

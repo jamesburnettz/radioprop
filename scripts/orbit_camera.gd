@@ -1,7 +1,8 @@
 class_name OrbitCamera
 extends Camera3D
 ## Map-style camera that circles a point on the ground (the pivot).
-##   Right-drag: orbit     Middle-drag: pan      Wheel: zoom toward the cursor
+##   Left-drag: pan (main.gd starts it, as a drag may also move a station)
+##   Right-drag: orbit     Wheel: zoom toward the cursor
 ##   Trackpad (macOS): pinch or two-finger scroll up and down to zoom
 ##   T: top-down on/off    Home: show the whole map
 
@@ -82,6 +83,11 @@ func look_at_spot(x: float, z: float) -> void:
 	_apply()
 
 
+## Slides the map along with the mouse until the left button is let go.
+func start_pan() -> void:
+	_panning = true
+
+
 ## Meters of ground covered by one screen pixel at the pivot. Also used for
 ## the on-screen scale bar.
 func meters_per_pixel() -> float:
@@ -110,8 +116,6 @@ func _unhandled_input(event: InputEvent) -> void:
 		match event.button_index:
 			MOUSE_BUTTON_RIGHT:
 				_orbiting = not top_down
-			MOUSE_BUTTON_MIDDLE:
-				_panning = true
 			MOUSE_BUTTON_WHEEL_UP:
 				_zoom(ZOOM_STEP, event.position)
 			MOUSE_BUTTON_WHEEL_DOWN:
@@ -136,7 +140,7 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and not event.pressed:
 		if event.button_index == MOUSE_BUTTON_RIGHT:
 			_orbiting = false
-		elif event.button_index == MOUSE_BUTTON_MIDDLE:
+		elif event.button_index == MOUSE_BUTTON_LEFT:
 			_panning = false
 	elif event is InputEventMouseMotion:
 		if _orbiting:

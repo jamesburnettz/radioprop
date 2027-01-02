@@ -19,6 +19,10 @@ All notable changes to RadioProp are listed here. The format follows
   the new map is loaded.
 
 ### Changed
+- Drag with the left mouse button to pan, in place of the middle one, so a trackpad
+  can do it too. The right button still looks around, and dragging a station still
+  moves it. Clicks on the map now count when the button is let go, so a drag never
+  drops a station or opens a link.
 - Gaps in a tile that has land at sea level are taken as open sea, without trees,
   so island and coastal tiles such as Honolulu's now open.
 
