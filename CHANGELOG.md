@@ -22,6 +22,10 @@ All notable changes to RadioProp are listed here. The format follows
 - Gaps in a tile that has land at sea level are taken as open sea, without trees,
   so island and coastal tiles such as Honolulu's now open.
 
+### Fixed
+- A damaged GeoTIFF that claims an impossible size reports an error instead of
+  crashing the app.
+
 ## [0.11.0] - Unreleased
 
 ### Changed

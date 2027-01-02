@@ -410,7 +410,11 @@ struct Tile {
 			}
 			return decode_tile(raw, 1, 1, width, 1, 16, 2);
 		}
-		if (id >= (int64_t)offsets.size() || id >= (int64_t)counts.size() || counts[id] <= 0 || offsets[id] + counts[id] > (double)file->get_length()) {
+		if (id < 0 || id >= (int64_t)offsets.size() || id >= (int64_t)counts.size()) {
+			return {};
+		}
+		// Written so that NaN fails too.
+		if (!(offsets[id] >= 0.0 && counts[id] > 0.0 && offsets[id] + counts[id] <= (double)file->get_length())) {
 			return {};
 		}
 		file->seek((uint64_t)offsets[id]);
@@ -573,6 +577,15 @@ void open_tiff(Tile &t) {
 		t.error = "This GeoTIFF is not a single layer of elevations.";
 		return;
 	}
+	// A file can claim any size. Absurd ones would overflow the sums made with them
+	// later, so they stop here. Written so that NaN fails too.
+	const auto within = [](double v, double low, double high) { return v >= low && v <= high; };
+	constexpr double MAX_SIDE = 1000000.0, MIN_STEP = 1e-7; // samples; degrees, about 1 cm
+	if (!within(first(256, 0), 2, MAX_SIDE) || !within(first(257, 0), 2, MAX_SIDE) || !within(first(322, 1), 1, 65536) || !within(first(323, 1), 1, 65536) ||
+			!within(scale[0], MIN_STEP, 1.0) || !within(scale[1], MIN_STEP, 1.0)) {
+		t.error = "The GeoTIFF's header is damaged.";
+		return;
+	}
 	t.width = (int64_t)first(256, 0);
 	t.height = (int64_t)first(257, 0);
 	t.bits = (int64_t)first(258, 1);
@@ -598,6 +611,10 @@ void open_tiff(Tile &t) {
 	const double half = points ? 0.0 : 0.5;
 	t.west = tie[3] + (half - tie[0]) * t.step_lon;
 	t.north = tie[4] - (half - tie[1]) * t.step_lat;
+	if (!within(t.north, -91.0, 91.0) || !within(t.north - t.step_lat * (t.height - 1), -91.0, 91.0) ||
+			!within(t.west, -361.0, 361.0) || !within(t.west + t.step_lon * (t.width - 1), -361.0, 361.0)) {
+		t.error = "The GeoTIFF's header is damaged.";
+	}
 }
 
 // Opens one file. The result's error is empty when it is usable.

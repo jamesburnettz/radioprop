@@ -180,6 +180,37 @@ func _test_direct_import() -> void:
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(apart))
 	_check(DemImport.inspect(PackedStringArray(["res://data/augusta_va.png"])).has("error"), "a file that is not elevation data reports an error")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	# GeoTIFFs that claim impossible sizes, each covering one degree so that only
+	# the size is wrong. These once crashed the app.
+	for side: Array in [[4e9, 4e9], [9.2e18, 9.2e18], [9.2e18, 3601.0], [3601.0, NAN], [INF, INF]]:
+		_check(_opens_badly(side[0], side[1], 1.0 / side[0], 1.0 / side[1]), "a GeoTIFF claiming %s x %s samples reports an error" % side)
+	_check(_opens_badly(3601.0, 3601.0, 1.0, 1.0), "and so does one larger than the earth")
+
+
+## Writes just the header of a GeoTIFF and says whether it is refused.
+func _opens_badly(width: float, height: float, step_lon: float, step_lat: float) -> bool:
+	var tags := [[256, [width]], [257, [height]], [258, [16.0]], [322, [1.0]], [323, [1.0]], [324, [8.0]], [325, [2.0]], [339, [2.0]],
+			[33550, [step_lon, step_lat]], [33922, [0.0, 0.0, 0.0, -79.0, 38.0]], [34735, [1.0, 1.0, 0.0, 1.0, 1024.0, 0.0, 1.0, 2.0]]]
+	var path := "user://impossible.tif"
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	file.store_16(0x4949)
+	file.store_16(42)
+	file.store_32(8)
+	file.store_16(tags.size())
+	var at := 10 + tags.size() * 12
+	for tag: Array in tags:
+		file.store_16(tag[0])
+		file.store_16(12)  # every value as a double
+		file.store_32(tag[1].size())
+		file.store_32(at)
+		at += tag[1].size() * 8
+	for tag: Array in tags:
+		for v: float in tag[1]:
+			file.store_double(v)
+	file.close()
+	var refused := DemImport.inspect(PackedStringArray([path])).has("error") and DemImport.build(PackedStringArray([path]), 250000).has("error")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	return refused
 
 
 func _test_gps() -> void:
