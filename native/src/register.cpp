@@ -19,7 +19,6 @@ static void initialize(ModuleInitializationLevel level) {
 	GDREGISTER_ABSTRACT_CLASS(TerrainGenerator);
 	GDREGISTER_ABSTRACT_CLASS(TerrainLoader);
 	GDREGISTER_ABSTRACT_CLASS(DemImport);
-	GDREGISTER_CLASS(MapLayers);
 	GDREGISTER_ABSTRACT_CLASS(Gps);
 	GDREGISTER_ABSTRACT_CLASS(AppMemory);
 	GDREGISTER_ABSTRACT_CLASS(ItmBridge);

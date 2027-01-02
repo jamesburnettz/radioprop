@@ -12,8 +12,6 @@ var env := EnvSettings.new()
 var _foliage: UiKit.SliderRow
 var _foliage_note := UiKit.note()
 var _noise_note := UiKit.note()
-var _buildings_note := UiKit.note()
-var _building_count := -1  ## Buildings on this map from map layers, or -1 with none loaded.
 var _confidence: OptionButton
 var _percent: Array[UiKit.SliderRow] = []
 var _advanced := VBoxContainer.new()
@@ -39,12 +37,7 @@ func _ready() -> void:
 	UiKit.section(self, "Surroundings and noise")
 	add_child(UiKit.row("Area", UiKit.options(EnvSettings.surroundings_names().slice(1), env.area - 1, func(i: int) -> void:
 		env.area = (i + 1) as EnvSettings.Surroundings
-		changed.emit()), "What is around the antennas, unless a station has its own setting. On maps with real land cover, towns override this; with buildings from map layers, those do. Typical assumptions."))
-	add_child(UiKit.row("Buildings", UiKit.options(EnvSettings.building_use_names(), env.buildings, func(i: int) -> void:
-		env.buildings = i as EnvSettings.BuildingUse
-		show_buildings(_building_count)
-		changed.emit()), "Building footprints from map layers. Around the antennas: how built up it is there sets the street loss. In the way: tall buildings along a path also block it, like a hill. See the Methods page."))
-	add_child(_buildings_note)
+		changed.emit()), "What is around the antennas, unless a station has its own setting. On maps with real land cover, towns override this. Typical assumptions."))
 	add_child(UiKit.row("Radio noise", UiKit.options(EnvSettings.noise_names(), env.noise, func(i: int) -> void:
 		env.noise = i as EnvSettings.NoiseLevel
 		show_noise()
@@ -88,7 +81,6 @@ func _ready() -> void:
 		env.vehicle_loss_db = v
 		changed.emit()), "Loss in dB when the antenna is inside a vehicle. Typical assumption."))
 	show_noise()
-	show_buildings(_building_count)
 
 
 ## Puts saved settings back and builds the controls again to match.
@@ -99,7 +91,6 @@ func restore(saved: Dictionary) -> void:
 		child.queue_free()
 	_foliage_note = UiKit.note()
 	_noise_note = UiKit.note()
-	_buildings_note = UiKit.note()
 	_advanced = VBoxContainer.new()
 	_percent.clear()
 	_ready()
@@ -116,19 +107,6 @@ func show_woodland(veg: Vegetation) -> void:
 	_foliage.slide.editable = not veg.from_survey
 	_foliage.modulate.a = 0.45 if veg.from_survey else 1.0
 	_foliage_note.text = "%s%.0f%% of the map is wooded." % ["Using real land cover (NLCD) for this map. " if veg.from_survey else "", veg.percent_woods()]
-
-
-## count: buildings from map layers on this map, or -1 when none are loaded.
-func show_buildings(count: int) -> void:
-	_building_count = count
-	if env.buildings == EnvSettings.BuildingUse.BUILDINGS_OFF:
-		_buildings_note.text = "Buildings are not used. The Area setting and land cover stand for them."
-	elif count < 0:
-		_buildings_note.text = "No buildings yet: open map layers on the Terrain tab. Until then the Area setting stands for them."
-	elif count == 0:
-		_buildings_note.text = "The map layers have no buildings on this map."
-	else:
-		_buildings_note.text = "Using %s buildings on this map." % LayersPanel.thousands(count)
 
 
 ## Noise depends on the frequency too, so main.gd calls this when that changes.

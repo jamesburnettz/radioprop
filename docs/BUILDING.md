@@ -171,8 +171,7 @@ The workflow stops if the tag doesn't match `config/version`.
 | `native/src/radio.cpp` | Radio math, antennas, cable, FCC rules, settings, the bridge to ITM |
 | `native/src/terrain.cpp` | Elevation grid, woods, practice terrain |
 | `native/src/files.cpp` | Maps, GeoTIFF and SRTM import, GPS text, saved settings |
-| `native/src/coverage.cpp` | Links, coverage map, RF bubbles, buildings in the link budget |
-| `native/src/layers.cpp` | Map layers: boundaries, places and buildings from `tools/map_layers.py` |
+| `native/src/coverage.cpp` | Links, coverage map, RF bubbles |
 | `native/src/register.cpp` | GDExtension entry point |
 | `native/itm/` | NTIA's Irregular Terrain Model, unmodified |
 | `scripts/` | GDScript: user interface, cameras, 3D scene, map overlay |
@@ -180,7 +179,6 @@ The workflow stops if the tag doesn't match `config/version`.
 | `data/` | Augusta County test map (used by the tests, not shipped) and the ITM validation data |
 | `tests/run_tests.gd` | Test suite |
 | `tools/dem_to_heightmap.py` | Optional converter for other elevation formats |
-| `tools/map_layers.py` | Converter for USGS boundary and structure downloads into map layers |
 | `packaging/` | Installer scripts, desktop entry, macOS entitlements |
 | `assets/icons/` | App icon in the sizes each platform needs (source: `icon.svg`) |
 
