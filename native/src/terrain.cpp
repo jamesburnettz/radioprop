@@ -291,6 +291,10 @@ static void woods_at(double f_mhz, int64_t preset, double &gamma, double &am) {
 		const double t = std::log(466.475 / maxf(f_mhz, 105.9)) / std::log(466.475 / 105.9);
 		gamma *= std::pow(0.04 / 0.12, t);
 		am *= std::pow(9.4 / 18.0, t);
+	} else if (f_mhz > 500.0) { // the same table's next column, 949 MHz: 0.17 dB/m and 26.5 dB
+		const double t = std::log(minf(f_mhz, 949.0) / 466.475) / std::log(949.0 / 466.475);
+		gamma *= std::pow(0.17 / 0.12, t);
+		am *= std::pow(26.5 / 18.0, t);
 	}
 }
 
@@ -331,6 +335,15 @@ Ref<Vegetation> Vegetation::procedural(const Ref<TerrainData> &terrain, double f
 	veg->cover.resize(count);
 	uint8_t *cover = veg->cover.ptrw();
 	std::fill(cover, cover + count, (uint8_t)OPEN);
+	// On real maps a height of exactly zero is open sea; see DemImport::build().
+	if (!terrain->geo.is_empty()) {
+		for (int64_t k = 0; k < count; k++) {
+			const double x = (k % veg->nx + 0.5) * veg->cell_m - size.x * 0.5, z = (k / veg->nx + 0.5) * veg->cell_m - size.y * 0.5;
+			if (terrain->get_height(x, z) == 0.0) {
+				cover[k] = WATER;
+			}
+		}
+	}
 	if (foliage_pct <= 0.0) {
 		return veg;
 	}
@@ -350,7 +363,7 @@ Ref<Vegetation> Vegetation::procedural(const Ref<TerrainData> &terrain, double f
 	std::sort(ranked.begin(), ranked.end());
 	const float cut = ranked[clampl((int64_t)(count * (1.0 - foliage_pct / 100.0)), 0, count - 1)];
 	for (int64_t k = 0; k < count; k++) {
-		if (values[k] >= cut) {
+		if (values[k] >= cut && cover[k] != WATER) {
 			cover[k] = WOODS;
 		}
 	}

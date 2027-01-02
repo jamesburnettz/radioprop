@@ -274,13 +274,14 @@ TypedArray<Dictionary> LinkBudget::network(const TypedArray<StationConfig> &stat
 // A to B by way of a repeater: each direction is only as good as its weaker hop.
 // Distance and path stay those of the direct line. "direct" keeps the result the
 // pair would get on the same channel without a repeater.
-Dictionary LinkBudget::through_repeater(const Dictionary &direct, const std::vector<Dictionary> &legs_a, const std::vector<Dictionary> &legs_b) {
+Dictionary LinkBudget::through_repeater(const Dictionary &direct, const std::vector<Dictionary> &legs_a, const std::vector<Dictionary> &legs_b) const {
 	Dictionary r = direct.duplicate();
 	r["direct"] = direct;
 	r["via"] = "";
 	for (const char *key : { "dbm_at_a", "dbm_at_b", "margin_ab", "margin_ba", "margin" }) {
 		r[key] = -kInf;
 	}
+	const bool mesh = group == Regulations::MESH_REPEATER;
 	r["cause"] = "No repeater";
 	double best = -kInf;
 	bool any = false;
@@ -301,6 +302,12 @@ Dictionary LinkBudget::through_repeater(const Dictionary &direct, const std::vec
 		r["margin_ba"] = back;
 		r["margin"] = best;
 		r["cause"] = vformat("Weak hop: %s - %s", (double)a["margin"] < (double)b["margin"] ? a["a"] : b["a"], a["b"]);
+	}
+	// A mesh node hears the others directly too, so the better way counts.
+	if (mesh && (!any || (double)direct["margin"] >= best)) {
+		r = direct.duplicate();
+		r["direct"] = direct;
+		r["via"] = "";
 	}
 	r["verdict"] = link_verdict(r);
 	return r;

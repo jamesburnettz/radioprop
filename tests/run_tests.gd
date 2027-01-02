@@ -30,6 +30,12 @@ func _initialize() -> void:
 	_test_bad_files()
 	_test_direct_import()
 	_test_gps()
+	_test_tile_names()
+	_test_choosing_tiles()
+	_test_place_finder()
+	_test_sea()
+	await _test_downloads()
+	await _test_picking_tiles()
 	_test_memory()
 	_test_country_roads()
 	await _test_flight()
@@ -41,6 +47,7 @@ func _initialize() -> void:
 	_test_itm()
 	_test_regulations()
 	_test_bands()
+	_test_mesh()
 	_test_clutter_and_noise()
 	_test_links()
 	_test_reach()
@@ -196,6 +203,232 @@ func _test_gps() -> void:
 		var ll := TerrainData.offset_to_lat_lon(38.18, -79.1414, p.x, p.y)
 		worst = maxf(worst, t.from_lat_lon(ll[0], ll[1]).distance_to(p))
 	_check(worst < 0.05, "GPS to map and back agrees (worst %.4f m)" % worst)
+
+
+func _test_tile_names() -> void:
+	print("USGS tile names")
+	# A user had n34w085 open, which ends at 34 north, and wondered why this was off it.
+	_check(UsgsTiles.name_of(UsgsTiles.cell_at(34.03517415790624, -84.27093203474865)) == "n35w085", "34.035, -84.271 is in n35w085, not n34w085")
+	_check(UsgsTiles.name_of(UsgsTiles.cell_at(33.9, -84.2)) == "n34w085", "33.9, -84.2 is in n34w085")
+	_check(UsgsTiles.name_of(UsgsTiles.cell_at(21.3, -157.86)) == "n22w158", "Honolulu is in n22w158")
+	_check(UsgsTiles.name_of(UsgsTiles.cell_at(13.45, 144.78)) == "n14e144", "Guam is in n14e144")
+	_check(UsgsTiles.name_of(UsgsTiles.cell_at(-14.3, -170.7)) == "s14w171", "American Samoa is in s14w171")
+	_check(UsgsTiles.may_cover(34.0, -84.3) and UsgsTiles.may_cover(13.45, 144.78) and not UsgsTiles.may_cover(48.9, 2.3), "knows roughly where USGS has data")
+	var size := Vector2(20000, 10000)
+	_check(UsgsTiles.how_far_off(Vector2(0, -5000 - 1609.344 * 2.5), size) == "2.5 mi north", "2.5 miles past the north edge")
+	_check(UsgsTiles.how_far_off(Vector2(13000, 9000), size) == "3.1 mi southeast", "past a corner, measured straight to it")
+
+
+func _cells(list: Array) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	out.assign(list)
+	return out
+
+
+func _test_choosing_tiles() -> void:
+	print("Choosing tiles")
+	var near := UsgsTiles.cells_near(34.035, -84.271, UsgsTiles.NEARBY_M)
+	_check(near == _cells([Vector2i(35, -85), Vector2i(34, -85)]), "2.4 miles above an edge also brings the tile below")
+	_check(UsgsTiles.cells_near(34.5, -84.5, UsgsTiles.NEARBY_M).size() == 1, "the middle of a tile needs only that one")
+	_check(UsgsTiles.cells_near(34.01, -84.01, UsgsTiles.NEARBY_M).size() == 4, "a corner needs all four")
+	_check(UsgsTiles.block(_cells([Vector2i(35, -85), Vector2i(34, -84)])).size() == 4, "diagonal tiles are filled out to a rectangle")
+	var four := UsgsTiles.cells_near(34.02, -84.05, UsgsTiles.NEARBY_M)
+	var home := Vector2i(35, -85)
+	var left := UsgsTiles.largest_block(four, _cells([Vector2i(34, -84)]), home, 34.02, -84.05)
+	_check(left.size() == 2 and home in left and Vector2i(34, -85) in left, "with the diagonal tile at sea, keeps the nearer neighbor")
+	_check(UsgsTiles.largest_block(four, _cells([Vector2i(34, -84), Vector2i(34, -85), Vector2i(35, -84)]), home, 34.02, -84.05) == _cells([home]), "with all neighbors at sea, keeps the one tile")
+	var two := UsgsTiles.after_click(_cells([home]), Vector2i(35, -84), home, 34.5, -84.5)
+	_check(two.size() == 2 and Vector2i(35, -84) in two, "clicking a neighbor adds it")
+	var square := UsgsTiles.after_click(two, Vector2i(34, -85), home, 34.5, -84.5)
+	_check(square.size() == 4 and Vector2i(34, -84) in square, "a corner fills in by itself")
+	_check(UsgsTiles.after_click(square, Vector2i(36, -85), home, 34.5, -84.5) == square, "no more than four")
+	_check(UsgsTiles.after_click(square, Vector2i(34, -84), home, 34.5, -84.5).size() == 2, "taking one of four away leaves a pair")
+	_check(UsgsTiles.after_click(square, home, home, 34.5, -84.5) == square, "the tile with the place in it stays")
+	_check(UsgsTiles.after_click(_cells([home]), Vector2i(35, -82), home, 34.5, -84.5).size() == 4, "a row of four")
+	_check(is_equal_approx(UsgsTiles.spacing_ft(4, UsgsTiles.Detail.STANDARD, 25.0), 101.0) and UsgsTiles.spacing_ft(4, UsgsTiles.Detail.HIGH, 34.0) > 55.0, "four Standard tiles keep every height, four High ones do not")
+	var picker := TilePicker.new()
+	picker.home = home
+	_check(picker.cell_under(picker.rect_of(Vector2i(36, -83)).get_center()) == Vector2i(36, -83) and picker.rect_of(Vector2i(36, -85)).position.y < picker.rect_of(home).position.y, "the little map finds the tile under the mouse, north up")
+	picker.free()
+	_check(UsgsTiles.cells_in(["res://no/USGS_13_n34w085_20121001.tif"]).is_empty(), "a file that is gone does not count")
+
+
+func _test_place_finder() -> void:
+	print("Finding a place")
+	for item: Array in [["24401", 38.1, -79.1], ["24401-1234", 38.1, -79.1], [" 30004 ", 34.1, -84.3], ["00901", 18.5, -66.1], ["96815", 21.3, -157.8], ["99501", 61.2, -149.9], ["38.1496, -79.0717", 38.15, -79.07]]:
+		var got := PlaceFinder.find(item[0])
+		_check(not got.has("error") and absf(got["lat"] - item[1]) < 0.1 and absf(got["lon"] - item[2]) < 0.1, "finds \"%s\" %s" % [item[0], got.get("error", "")])
+	for text: String in ["", "2440", "00000", "hello", "38.1496, 79.0717", "48.85, 2.35"]:
+		_check(PlaceFinder.find(text).has("error"), "refuses \"%s\": %s" % [text, PlaceFinder.find(text).get("error", "")])
+
+
+## An SRTM tile with a gap in its east half, and land no lower than "low" elsewhere.
+func _half_empty_tile(path: String, low: int) -> void:
+	var raw := PackedByteArray()
+	raw.resize(1201 * 1201 * 2)
+	for row in 1201:
+		for column in 1201:
+			raw.encode_u16((row * 1201 + column) * 2, 0x0080 if column > 600 else ((low + 5) << 8))  # big-endian; 0x8000 is a gap
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	file.store_buffer(raw)
+	file.close()
+
+
+func _test_sea() -> void:
+	print("Tiles that are partly open sea")
+	var path := "user://N21W158.hgt"
+	_half_empty_tile(path, -4)
+	var r := DemImport.build(PackedStringArray([path]))
+	_check(r.has("terrain"), "a coastal tile that is half empty opens %s" % r.get("error", ""))
+	if r.has("terrain"):
+		var t: TerrainData = r["terrain"]
+		_check(t.get_height(20000, 0) == 0.0 and t.get_height(-20000, 0) == 1.0, "the gap is at sea level, the land as it was")
+		_check(t.title.contains("taken as sea"), "and it says so: %s" % t.title)
+		var veg := Vegetation.procedural(t, 100.0)
+		_check(veg.cover_at(20000, 0) == Vegetation.Cover.WATER and veg.cover_at(-20000, 0) == Vegetation.Cover.WOODS, "no trees grow on the sea")
+	_half_empty_tile(path, 100)
+	_check(DemImport.build(PackedStringArray([path])).has("error"), "the same gap high inland is still refused")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+
+
+## A small tiled GeoTIFF of n35w085: 32 x 32 heights, not compressed.
+func _tiny_tiff() -> PackedByteArray:
+	var b := StreamPeerBuffer.new()
+	b.resize(1024 + 4096)
+	var tags: Array = [[256, 3, [32]], [257, 3, [32]], [258, 3, [32]], [259, 3, [1]], [277, 3, [1]], [317, 3, [1]], [322, 3, [32]], [323, 3, [32]],
+			[324, 4, [1024]], [325, 4, [4096]], [339, 3, [3]], [33550, 12, [1.0 / 31, 1.0 / 31, 0.0]], [33922, 12, [0.0, 0.0, 0.0, -85.0, 35.0, 0.0]],
+			[34735, 3, [1, 1, 0, 2, 1024, 0, 1, 2, 1025, 0, 1, 2]]]
+	b.put_u16(0x4949)
+	b.put_u16(42)
+	b.put_u32(8)
+	b.put_u16(tags.size())
+	var extra := 512
+	for t: Array in tags:
+		b.put_u16(t[0])
+		b.put_u16(t[1])
+		b.put_u32(t[2].size())
+		var next := b.get_position() + 4
+		if t[2].size() * (2 if t[1] == 3 else (4 if t[1] == 4 else 8)) > 4:
+			b.put_u32(extra)
+			b.seek(extra)
+		for v: Variant in t[2]:
+			match t[1]:
+				3: b.put_u16(v)
+				4: b.put_u32(v)
+				12: b.put_double(v)
+		if b.get_position() > 512:
+			extra = b.get_position()
+		b.seek(next)
+	b.seek(1024)
+	for k in 1024:
+		b.put_float(300.0)
+	return b.data_array
+
+
+## The download window itself: pick tiles by clicking and see what it would fetch.
+func _test_picking_tiles() -> void:
+	print("Picking tiles in the download window")
+	var server: Node = load("res://tests/tiny_server.gd").new()
+	root.add_child(server)
+	var real := UsgsTiles.server
+	UsgsTiles.server = "http://127.0.0.1:%d" % server.port
+	UsgsTiles.delete_kept([])
+	for cell: Vector2i in [Vector2i(35, -85), Vector2i(35, -84), Vector2i(34, -85), Vector2i(34, -84), Vector2i(36, -85)]:
+		server.files["/1/TIFF/current/%s/%s" % [UsgsTiles.name_of(cell), UsgsTiles.file_name(cell, UsgsTiles.Detail.STANDARD)]] = _tiny_tiff()
+	var d := DownloadDialog.new()
+	d.open_files = func() -> Array: return []
+	root.add_child(d)
+	d.open("34.5, -84.5")
+	await _planned(d)
+	_check(d._plan.get("cells") == _cells([Vector2i(35, -85)]), "starts with the one tile")
+	d._on_tile_clicked(Vector2i(34, -84))
+	await _planned(d)
+	_check(d._plan.get("cells", []).size() == 4 and d._plan["get"].size() == 4, "one click on the diagonal gives four tiles to download")
+	server.log.clear()
+	d._on_tile_clicked(Vector2i(36, -85))
+	_check(d._plan.get("cells", []).size() == 4 and d._note.text.contains("more than 4"), "a fifth is refused, and it says why")
+	d._on_tile_clicked(Vector2i(34, -84))
+	await _planned(d)
+	_check(d._plan.get("cells", []).size() == 2 and server.log.is_empty(), "taking one away does not ask USGS again")
+	d._on_tile_clicked(d._plan["cells"].filter(func(c: Vector2i) -> bool: return c != Vector2i(35, -85))[0])
+	await _planned(d)
+	d._on_tile_clicked(Vector2i(35, -86))
+	await _planned(d)
+	_check(d._plan.get("cells") == _cells([Vector2i(35, -85)]) and Vector2i(35, -86) in d._tiles.none and d._note.text.contains("left out"), "a tile USGS lacks is crossed out and left out")
+	d._on_tile_clicked(Vector2i(36, -85))
+	await _planned(d)
+	d.get_ok_button().pressed.emit()
+	var got: Array = await d.tiles_ready
+	_check(got[0].size() == 2 and UsgsTiles.cells_in(Array(got[0])).has(Vector2i(36, -85)) and UsgsTiles.kept()["count"] == 2, "downloads the tiles that were picked")
+	d.queue_free()
+	server.queue_free()
+	UsgsTiles.delete_kept([])
+	UsgsTiles.server = real
+	await process_frame
+
+
+func _planned(d: DownloadDialog) -> void:
+	var start := Time.get_ticks_msec()
+	while d._plan.is_empty() and Time.get_ticks_msec() - start < 10000:
+		await process_frame
+
+
+func _test_downloads() -> void:
+	print("Downloading tiles (from a server on this computer)")
+	await process_frame
+	var server: Node = load("res://tests/tiny_server.gd").new()
+	root.add_child(server)
+	var real := UsgsTiles.server
+	UsgsTiles.server = "http://127.0.0.1:%d" % server.port
+	var cell := Vector2i(35, -85)
+	var home := UsgsTiles.kept_at(cell, UsgsTiles.Detail.STANDARD)
+	var web := "/1/TIFF/current/n35w085/USGS_1_n35w085.tif"
+	var tiff := _tiny_tiff()
+	# Longer than one piece: the reader does not mind what follows the tile.
+	tiff.resize(TileDownloader.PIECE + 5000)
+	server.files[web] = tiff
+	UsgsTiles.delete_kept([])
+	var d := TileDownloader.new()
+	root.add_child(d)
+	var seen := await d.look_up(_cells([cell, Vector2i(30, -60)]), UsgsTiles.Detail.STANDARD)
+	_check(seen.get("missing") == _cells([Vector2i(30, -60)]) and seen["found"][cell]["size"] == tiff.size(), "looks up sizes, and notices a tile that does not exist")
+	var job: Array[Dictionary] = [{"url": UsgsTiles.url(cell, UsgsTiles.Detail.STANDARD), "path": home, "size": tiff.size(), "tag": seen["found"][cell]["tag"]}]
+	server.fail_next = 1
+	server.log.clear()
+	var problem := await d.fetch(job)
+	_check(problem.is_empty() and FileAccess.get_file_as_bytes(home) == tiff, "fetches a file in pieces, exactly, past one server error %s" % problem)
+	_check(server.log.size() == 3 and d.done_bytes == tiff.size(), "in two pieces and one retry")
+	_check(UsgsTiles.cells_in([home]) == {cell: {"path": home, "detail": 0}}, "knows the finished file by its name")
+
+	# Cut off after the first piece, as if the app had been closed.
+	var part := TileDownloader._part(job[0])
+	DirAccess.remove_absolute(home)
+	var file := FileAccess.open(part, FileAccess.WRITE)
+	file.store_buffer(tiff.slice(0, TileDownloader.PIECE))
+	file.close()
+	server.log.clear()
+	problem = await d.fetch(job)
+	_check(problem.is_empty() and server.log == ["GET %s bytes=%d-%d" % [web, TileDownloader.PIECE, tiff.size() - 1]] and FileAccess.get_file_as_bytes(home) == tiff, "carries on from where it stopped %s" % problem)
+
+	DirAccess.remove_absolute(home)
+	server.tag = "\"two\""
+	_check((await d.fetch(job)).contains("replaced") and not FileAccess.file_exists(home), "does not mix two editions of a file")
+	server.tag = "\"one\""
+	server.hang = true
+	create_timer(0.3).timeout.connect(d.cancel)
+	_check(await d.fetch(job) == TileDownloader.CANCELLED and not FileAccess.file_exists(home), "Cancel stops it")
+	server.hang = false
+	server.files[web] = "not a map".to_utf8_buffer()
+	job[0]["size"] = 9
+	_check((await d.fetch(job)).contains("could not be read") and UsgsTiles.kept()["count"] == 0, "throws away a file that is not elevation data")
+	for name: String in ["a.tif", "b.tif"]:
+		FileAccess.open(UsgsTiles.FOLDER.path_join(name), FileAccess.WRITE).store_string("x")
+	UsgsTiles.delete_kept([UsgsTiles.FOLDER.path_join("a.tif")])
+	_check(DirAccess.get_files_at(UsgsTiles.FOLDER) == PackedStringArray(["a.tif"]), "deletes what was kept, except files in use")
+	UsgsTiles.delete_kept([])
+	UsgsTiles.server = real
+	server.queue_free()
+	d.queue_free()
 
 
 func _test_flight() -> void:
@@ -510,6 +743,74 @@ func _test_bands() -> void:
 			ends.append(e)
 		got[band] = LinkBudget.create(flat, Vegetation.procedural(flat, 0.0), env).link(ends[0], ends[1])
 	_near(got[Regulations.Band.BAND_GMRS]["free_space"] - got[Regulations.Band.BAND_2M]["free_space"], 9.99, 0.01, "2 meters loses 10 dB less in free space (dB)")
+
+
+## Meshtastic and MeshCore, against their published settings.
+func _test_mesh() -> void:
+	print("Mesh radios")
+	var env := EnvSettings.new()
+	env.band = Regulations.Band.BAND_MESHTASTIC
+	_check(env.f_mhz() == 906.875 and env.group() == Regulations.Group.MESH_DIRECT, "Meshtastic starts on Long Fast, 906.875 MHz")
+	# Link budgets from meshtastic.org's Radio Settings page, which are for 22 dBm.
+	var published := {"Long Fast": 153.0, "Long Turbo": 150.0, "Long Moderate": 156.0, "Medium Slow": 150.5, "Medium Fast": 148.0,
+			"Medium Turbo": 145.0, "Short Slow": 145.5, "Short Fast": 143.0, "Short Turbo": 140.0}
+	for p in Regulations.presets(Regulations.Band.BAND_MESHTASTIC):
+		_near(22.0 - p["dbm"], published[p["name"]], 0.75, "%s link budget (dB)" % p["name"])
+		# The firmware's own rule: djb2 hash of the preset's name picks the slot.
+		var short: String = "LongMod" if p["name"] == "Long Moderate" else p["name"].replace(" ", "")
+		var khz := 500.0 if short.ends_with("Turbo") else 125.0 if short == "LongMod" else 250.0
+		var hash := 5381
+		for c in short.to_ascii_buffer():
+			hash = (hash * 33 + c) & 0xffffffff
+		_near(p["mhz"], 902.0 + khz / 2000.0 + hash % int(26000.0 / khz) * khz / 1000.0, 0.00001, "%s frequency (MHz)" % p["name"])
+	env.meshtastic_preset = 7
+	_near(env.effective_sensitivity() - EnvSettings.noise_rise_db(env.noise, env.f_mhz()), -121.5, 0.1, "the preset sets the sensitivity (dBm)")
+	env.band = Regulations.Band.BAND_MESHCORE
+	_check(env.f_mhz() == 910.525, "MeshCore starts on 910.525 MHz")
+	_near(Regulations.presets(env.band)[0]["dbm"], -127.5, 0.1, "SF7 at 62.5 kHz (dBm)")
+	_check(Regulations.presets(Regulations.Band.BAND_GMRS).is_empty(), "GMRS has no presets")
+	var s := StationConfig.new()
+	s.use_band(env.band)
+	_near(s.tx_dbm(env.group()), 22.0, 0.1, "a node sends 22 dBm to begin with")
+	s.mesh_watts = 1.0
+	s.antenna = 5
+	_near(s.tx_dbm(env.group()) + s.peak_gain_dbi(), 36.0, 0.05, "8 dBi of antenna lowers the 1 W limit by 2 dB (EIRP, dBm)")
+	s.use_band(Regulations.Band.BAND_GMRS)
+	_check(s.watts_in_use() == 5.0, "the GMRS power is left alone")
+	for a in AntennaPattern.types(env.band):
+		var long: float = maxf(a["length_m"] * (2.0 if a["needs_plane"] else 1.0), 0.5 * 299.79 / 915.0)
+		_check(a["gain_dbi"] <= 10.0 * Propagation.log10(2.0 * long * 915.0 / 299.79) + 2.2, "%s: %.1f dBi fits its length" % [a["name"], a["gain_dbi"]])
+	# Times Microwave lists LMR-400 at 3.9 dB per 100 ft at 900 MHz.
+	_near(Cable.get_db_per_100ft(6, env.band), 3.9, 0.15, "100 ft of LMR-400 at 915 MHz (dB)")
+	_near(Vegetation.p833_loss(100000.0, 0.17, 26.5), 26.5, 0.01, "P.833 at 949 MHz, deep woods (dB)")
+	var flat := TerrainGenerator.flat(4000.0)
+	var woods := Vegetation.procedural(flat, 100.0)
+	var h := PackedFloat32Array()
+	h.resize(101)
+	_near(woods.path_loss(Vector2(-1000, 0), Vector2(1000, 0), h, 20.0, 1.5, 1.5, 949.0, -5.0, 2, 1.0)["loss"], 26.5, 0.01, "2 km of woods at 949 MHz, from Table 1 (dB)")
+	# A ridge between two nodes, and a third node on top.
+	var ridge := PackedFloat32Array()
+	for z in 201:
+		for x in 201:
+			ridge.append(100.0 + 200.0 * exp(-pow((x - 100) / 10.0, 2.0)))
+	var t := TerrainData.create(ridge, 201, 201, 100.0)
+	env.ham_repeater = true
+	var budget := LinkBudget.create(t, Vegetation.procedural(t, 0.0), env)
+	var nodes: Array[StationConfig] = []
+	for x: float in [-9000.0, 9000.0, -8800.0, 0.0]:
+		var n := StationConfig.new()
+		n.use_band(env.band)
+		n.apply_defaults(Regulations.Radio.REPEATER if x == 0.0 else Regulations.Radio.BASE)
+		n.label = "R1" if x == 0.0 else str(nodes.size())
+		n.antenna_height_m = 10.0
+		n.position = Vector2(x, 0)
+		n.solve_pattern()
+		nodes.append(n)
+	_check(nodes[3].feed_loss_db() == Cable.loss_db(nodes[3].cable, nodes[3].cable_ft, nodes[3].connectors, env.band), "a mesh repeater has no duplexer")
+	var links := budget.network(nodes)
+	_check(links[0]["via"] == "R1" and links[0]["margin"] > links[0]["direct"]["margin"], "over the ridge, by the repeater")
+	_check(links[1]["via"] == "" and links[1]["margin"] == links[1]["direct"]["margin"], "neighbors talk directly")
+	_check(ResultsPanel.row_text(links[1])[0].ends_with("direct"), "and the table says so")
 
 
 func _test_clutter_and_noise() -> void:

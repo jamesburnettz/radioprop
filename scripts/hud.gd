@@ -102,7 +102,7 @@ func refresh(group: Regulations.Group) -> void:
 	_group = group
 	var c := person.config
 	var lines := PackedStringArray()
-	lines.append("%s: %s, %.1f W" % [c.label, Regulations.radio_names()[c.radio], minf(c.watts, c.max_watts(group))])
+	lines.append("%s: %s, %s W" % [c.label, Regulations.radio_names()[c.radio], ("%.2f" if Regulations.mesh(c.band) else "%.1f") % minf(c.watts_in_use(), c.max_watts(group))])
 	lines.append("%s, %.1f dBi, %s up" % [AntennaPattern.types(c.band)[c.antenna]["name"], c.peak_gain_dbi(), Units.feet_inches(person.snapshot().antenna_agl())])
 	lines.append("%s, %.0f ft, %.1f dB lost" % [Cable.names()[c.cable], c.cable_ft, c.feed_loss_db()] if c.feed_loss_db() > 0.0 else "No feed cable")
 	if not vision_text.is_empty():

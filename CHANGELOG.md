@@ -4,6 +4,24 @@ All notable changes to RadioProp are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- *Download terrain*: type a ZIP code or coordinates and the app fetches the right
+  USGS elevation tiles and opens them. *Standard* (a height every 100 ft) or
+  *High* detail (every 34 ft). Interrupted downloads carry on where they
+  stopped. Files are kept for offline use and can be deleted on the Terrain tab.
+- Choose up to four tiles to download on a little map. Those within 10 miles, and the
+  map on screen, are picked to begin with.
+- *Meshtastic* and *MeshCore* in the band list, with their US presets, 915 MHz
+  antennas, foliage loss, receiver sensitivity and power limit.
+- *Download that area* when a GPS pin is off the map. The pin drops by itself once
+  the new map is loaded.
+
+### Changed
+- Gaps in a tile that has land at sea level are taken as open sea, without trees,
+  so island and coastal tiles such as Honolulu's now open.
+
 ## [0.11.0] - Unreleased
 
 ### Changed
@@ -24,6 +42,9 @@ All notable changes to RadioProp are listed here. The format follows
   tags and obstructions* turns the numbers off.
 
 ### Fixed
+- Coordinates off the map now say how far off they are and in which direction and,
+  unless coordinates are hidden, which USGS tile covers them. USGS names a tile
+  after its *north*-west corner, so the tile next door is easily downloaded.
 - Zooming with a Mac trackpad: pinch, or scroll up and down with two fingers.
   Both also change the flying speed.
 

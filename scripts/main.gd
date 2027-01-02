@@ -40,6 +40,8 @@ var _recalled := {}             ## Saved view, until the first map is ready.
 var _away: Array[Dictionary] = []  ## Saved stations whose GPS position is not on this map.
 var _waiting := {}              ## Saved people, until there is a map to put them on.
 var _hide_table := false        ## The link table was closed last time.
+var _go_to := []                ## Latitude and longitude to look at once the map is loaded.
+var _drop_later := []           ## GPS pin to drop then: what _on_gps_dropped() takes.
 var _notice := ""               ## Shown once the next map is ready.
 var _remembering := true
 var _save_timer := Timer.new()
@@ -80,6 +82,19 @@ func _ready() -> void:
 	ui.dem_chosen.connect(func(path: String) -> void: _start({"kind": "json", "path": path}))
 	ui.tiles_chosen.connect(func(paths: PackedStringArray) -> void:
 		_start({"kind": "tiles", "paths": Array(paths)}))
+	ui.download.open_files = _open_tiles
+	ui.download.tiles_ready.connect(func(paths: PackedStringArray, lat: float, lon: float) -> void:
+		_go_to = [lat, lon]
+		_start({"kind": "tiles", "paths": Array(paths)}))
+	ui.download.visibility_changed.connect(func() -> void:
+		if not ui.download.visible:
+			ui.show_kept_tiles())
+	ui.download.canceled.connect(func() -> void: _drop_later = [])
+	ui.drop_wanted.connect(func(lat: float, lon: float, text: String, what: UIPanel.PinKind) -> void: _drop_later = [lat, lon, text, what])
+	ui.delete_tiles_pressed.connect(func() -> void:
+		UsgsTiles.delete_kept(_open_tiles() + _loading.get("paths", []))
+		ui.show_kept_tiles())
+	ui.show_kept_tiles()
 	ui.overlay_toggled.connect(terrain.set_overlay)
 	ui.top_down_toggled.connect(camera.set_top_down)
 	ui.reset_view_pressed.connect(camera.frame_map)
@@ -111,6 +126,7 @@ func _ready() -> void:
 		_mark_stale()
 		_wood_timer.start())
 	ui.station.band_changed.connect(_on_band)
+	ui.station.preset_changed.connect(_on_preset)
 	ui.station.channel_changed.connect(_on_channel)
 	ui.station.frequency_changed.connect(_on_frequency)
 	ui.station.through_changed.connect(_talk_through)
@@ -431,6 +447,8 @@ func _finish_terrain(result: Dictionary) -> void:
 		_start(next)
 		return
 	if result.has("error"):
+		_go_to = []
+		_drop_later = []
 		if not _recalled.is_empty():  # last time's file was moved or deleted
 			_recalled = {}
 			ui.set_status("The map from last time could not be opened. " + result["error"], true)
@@ -478,7 +496,27 @@ func _finish_terrain(result: Dictionary) -> void:
 		if saved.get("simulated") == true and not people.is_empty() and not fell_back:
 			_repeat_simulation(saved)
 	_bring_back()
+	_arrive()
 	_save()
+
+
+## The downloaded files that make up the map on screen.
+func _open_tiles() -> Array:
+	return _map["paths"] if _map.get("kind") == "tiles" else []
+
+
+## After a download: shows the place it was for, and drops the pin that needed it.
+func _arrive() -> void:
+	var place := _go_to
+	var drop := _drop_later
+	_go_to = []
+	_drop_later = []
+	if place.is_empty() or not _spot_problem(place[0], place[1]).is_empty():
+		return
+	var at := terrain.data.from_lat_lon(place[0], place[1])
+	camera.look_at_spot(at.x, at.y)
+	if not drop.is_empty():
+		_on_gps_dropped.callv(drop)
 
 
 func _rebuild_woods() -> void:
@@ -520,13 +558,32 @@ func _spot_problem(lat: float, lon: float) -> String:
 		return "That is off this map. Is a minus sign missing? Longitudes west of Greenwich are negative."
 	if absf(lon) <= 90.0 and _on_map(lon, lat):
 		return "That is off this map. Latitude comes first, then longitude."
-	return "That is outside this map. To use it, load elevation data for that area in the Terrain tab."
+	return _off_map_text(lat, lon)
+
+
+## Says how far off, and which file is needed. Without that, someone who has just
+## loaded the tile next door has no way to tell what went wrong.
+func _off_map_text(lat: float, lon: float) -> String:
+	var tile := ""
+	if UsgsTiles.may_cover(lat, lon) and not ui.hide_gps:  # the name gives the place away
+		tile = " It is in the USGS tile %s." % UsgsTiles.name_of(UsgsTiles.cell_at(lat, lon))
+	if not _near_map(lat, lon):
+		return "That is far outside this map.%s %s" % [tile, "Download that area to use it." if UsgsTiles.may_cover(lat, lon)
+				else "Load elevation data for that area in the Terrain tab."]
+	var off := UsgsTiles.how_far_off(terrain.data.from_lat_lon(lat, lon), terrain.data.size_m())
+	return "That is %s of this map.%s %s" % [off, tile, "Download that area to use it." if UsgsTiles.may_cover(lat, lon)
+			else "Load the file for that area too: select both files together to cover both."]
+
+
+## Close enough for the conversion to meters to work.
+func _near_map(lat: float, lon: float) -> bool:
+	var geo := terrain.data.geo
+	return absf(lat - geo["lat"]) <= 5.0 and absf(lon - geo["lon"]) <= 5.0
 
 
 func _on_map(lat: float, lon: float) -> bool:
-	var geo := terrain.data.geo
-	if absf(lat - geo["lat"]) > 5.0 or absf(lon - geo["lon"]) > 5.0:
-		return false  # far away, where the conversion is not meant to work
+	if not _near_map(lat, lon):
+		return false
 	var at := terrain.data.from_lat_lon(lat, lon)
 	return terrain.data.contains(at.x, at.y)
 
@@ -607,6 +664,7 @@ func add_repeater(x: float, z: float) -> Person:
 	if not env.through_repeater():
 		_talk_through(true)
 		ui.set_status("Everyone is now on %s, to use the repeater." % Regulations.channels()[env.channel]["name"] if env.band == Regulations.Band.BAND_GMRS
+				else "Nodes can now reach each other through it as well." if Regulations.mesh(env.band)
 				else "Everyone now talks through the repeater. Enter its output frequency on the Station tab.")
 	return p
 
@@ -688,11 +746,22 @@ func _on_channel(index: int) -> void:
 
 
 func _on_frequency(mhz: float) -> void:
-	if ui.environment.env.band == Regulations.Band.BAND_2M:
-		ui.environment.env.mhz_2m = mhz
-	else:
-		ui.environment.env.mhz_70cm = mhz
+	var env := ui.environment.env
+	match env.band:
+		Regulations.Band.BAND_2M: env.mhz_2m = mhz
+		Regulations.Band.BAND_70CM: env.mhz_70cm = mhz
+		Regulations.Band.BAND_MESHTASTIC: env.mhz_meshtastic = mhz
+		Regulations.Band.BAND_MESHCORE: env.mhz_meshcore = mhz
 	_on_frequency_moved()
+
+
+func _on_preset(index: int) -> void:
+	var env := ui.environment.env
+	if env.band == Regulations.Band.BAND_MESHCORE:
+		env.meshcore_preset = index
+	else:
+		env.meshtastic_preset = index
+	_on_frequency(Regulations.presets(env.band)[index]["mhz"])
 
 
 func _talk_through(on: bool) -> void:

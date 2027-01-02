@@ -176,7 +176,7 @@ The workflow stops if the tag doesn't match `config/version`.
 | `native/itm/` | NTIA's Irregular Terrain Model, unmodified |
 | `scripts/` | GDScript: user interface, cameras, 3D scene, map overlay |
 | `scenes/`, `shaders/` | Main scene and terrain shader |
-| `data/` | Augusta County test map (used by the tests, not shipped) and the ITM validation data |
+| `data/` | Augusta County test map (used by the tests, not shipped), the ITM validation data, and `us_zip_codes.txt` (US Census Bureau, public domain; made by `tools/make_zip_codes.py`) |
 | `tests/run_tests.gd` | Test suite |
 | `tools/dem_to_heightmap.py` | Optional converter for other elevation formats |
 | `packaging/` | Installer scripts, desktop entry, macOS entitlements |

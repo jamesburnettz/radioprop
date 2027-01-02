@@ -460,12 +460,17 @@ struct Tile {
 		last = nullptr;
 	}
 
+	bool covers(double lat, double lon) const {
+		const double x = (lon - west) / step_lon, y = (north - lat) / step_lat;
+		return x >= -0.5 && y >= -0.5 && x <= width - 0.5 && y <= height - 0.5;
+	}
+
 	// Height at a latitude and longitude, mixing the four nearest samples. NaN
 	// outside the tile or next to missing data.
 	double height_at(double lat, double lon) {
 		const double x = (lon - west) / step_lon;
 		const double y = (north - lat) / step_lat;
-		if (!(x >= -0.5 && y >= -0.5 && x <= width - 0.5 && y <= height - 0.5)) {
+		if (!covers(lat, lon)) {
 			return kNan;
 		}
 		const int64_t i = (int64_t)std::floor(x), j = (int64_t)std::floor(y);
@@ -705,7 +710,8 @@ Dictionary DemImport::build(const PackedStringArray &paths, int64_t max_samples)
 
 	// Each thread takes a band of rows, north to south, with its own open files.
 	const int threads = (int)clampl((int64_t)std::thread::hardware_concurrency(), 1, 16);
-	std::vector<int64_t> missing(threads, 0);
+	std::vector<int64_t> missing(threads, 0); // no height known
+	std::vector<int64_t> outside(threads, 0); // of those, in none of the files
 	std::vector<double> total(threads, 0.0);
 	std::vector<String> errors(threads);
 	std::vector<std::thread> pool;
@@ -730,18 +736,22 @@ Dictionary DemImport::build(const PackedStringArray &paths, int64_t max_samples)
 					const double lat = row_lat - x * x * tan0 / (2.0 * north_radius * east_radius);
 					const double lon = radians(lon0) + x / (east_radius * std::cos(lat));
 					double v = kNan;
+					bool inside = false;
 					for (auto &t : tiles) {
 						v = t->height_at(lat * to_deg, lon * to_deg);
 						if (!std::isnan(v)) {
 							break;
 						}
+						inside = inside || t->covers(lat * to_deg, lon * to_deg);
 					}
 					if (std::isnan(v)) {
 						missing[n]++;
+						outside[n] += inside ? 0 : 1;
 					} else {
 						total[n] += v;
 					}
-					out[i] = (float)v;
+					// Infinity marks a spot in none of the files, NaN a gap in one.
+					out[i] = std::isnan(v) && !inside ? INFINITY : (float)v;
 				}
 				g_rows_done++;
 			}
@@ -755,25 +765,43 @@ Dictionary DemImport::build(const PackedStringArray &paths, int64_t max_samples)
 	for (auto &t : pool) {
 		t.join();
 	}
-	int64_t missed = 0;
+	int64_t missed = 0, uncovered = 0;
 	double sum = 0.0;
 	for (int n = 0; n < threads; n++) {
 		if (!errors[n].is_empty()) {
 			return failed(errors[n]);
 		}
 		missed += missing[n];
+		uncovered += outside[n];
 		sum += total[n];
 	}
-	if (missed > count * 0.2) {
+	if (uncovered > count * 0.2) {
 		return failed(vformat("%d%% of the area is not in the file(s). Choose tiles that touch each other.",
-				(int64_t)std::llround(100.0 * missed / count)));
+				(int64_t)std::llround(100.0 * uncovered / count)));
+	}
+	if (missed == count) {
+		return failed("The file(s) hold no elevations at all.");
+	}
+	// Tiles leave open sea empty. On a map with land down at sea level, a gap in a
+	// file is taken for sea. Inland a gap is data that is missing, and so is any
+	// spot that none of the files cover.
+	bool by_the_sea = false;
+	if (missed > 0) {
+		float lowest = INFINITY;
+		for (int64_t k = 0; k < count; k++) {
+			lowest = h[k] < lowest ? h[k] : lowest; // false for NaN
+		}
+		by_the_sea = lowest < 3.0f;
+	}
+	if (!by_the_sea && missed > count * 0.2) {
+		return failed(vformat("%d%% of the area has no elevations in the file(s).", (int64_t)std::llround(100.0 * missed / count)));
 	}
 	if (missed > 0) {
-		// Copies the nearest known height to the west, else the one above.
+		// Sea level, or else the nearest known height to the west, or the one above.
 		const float average = (float)(sum / (count - missed));
 		for (int64_t k = 0; k < count; k++) {
-			if (std::isnan(h[k])) {
-				h[k] = k % nx > 0 ? h[k - 1] : (k >= nx ? h[k - nx] : average);
+			if (!std::isfinite(h[k])) {
+				h[k] = by_the_sea && std::isnan(h[k]) ? 0.0f : (k % nx > 0 ? h[k - 1] : (k >= nx ? h[k - nx] : average));
 			}
 		}
 	}
@@ -783,7 +811,7 @@ Dictionary DemImport::build(const PackedStringArray &paths, int64_t max_samples)
 	}
 	terrain->title = paths.size() == 1 ? paths[0].get_file() : vformat("%d elevation files", paths.size());
 	if (missed > 0) {
-		terrain->title += vformat(" (%.1f%% filled in)", maxf(100.0 * missed / count, 0.1));
+		terrain->title += vformat(by_the_sea && uncovered == 0 ? " (%.1f%% taken as sea)" : " (%.1f%% filled in)", maxf(100.0 * missed / count, 0.1));
 	}
 	Dictionary geo;
 	geo["lat"] = lat0;

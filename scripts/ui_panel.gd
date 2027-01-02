@@ -24,7 +24,9 @@ signal reset_confirmed
 signal show_all_pressed
 signal bubbles_toggled(labels: Array, on: bool)  ## Show or hide these stations' bubbles.
 signal gps_dropped(lat: float, lon: float, text: String, what: PinKind)
+signal delete_tiles_pressed
 signal forget_away_pressed     ## Delete the stations that are not on this map.
+signal drop_wanted(lat: float, lon: float, text: String, what: PinKind)  ## The same, once a map that covers it is loaded.
 signal pin_action(index: int, action: StringName)  ## go, person, repeater or remove
 
 enum Source { FLAT, MOUNTAINOUS, REAL }
@@ -33,7 +35,7 @@ enum CoverageMode { OFF, SIGNAL, SIGHT }
 
 const RESULTS_HEIGHT := 270.0
 
-const HOW_TO_DOWNLOAD := "On the USGS site: zoom to your area, tick Elevation Products (3DEP), then 1/3 arc-second DEM (or 1 arc-second), press Search Products, and download one GeoTIFF. Several results for the same tile are just different years: take the newest. Open the file here and the whole tile loads, every sample of it. If your area crosses a tile edge, download the neighbors too and select them together."
+const HOW_TO_DOWNLOAD := "To get files yourself: on the USGS site, zoom to your area, tick Elevation Products (3DEP), then 1/3 arc-second DEM (or 1 arc-second), press Search Products, and download one GeoTIFF. Several results for the same tile are just different years: take the newest. Open the file here and the whole tile loads. If your area crosses a tile edge, download the neighbors too and select them together."
 const DOWNLOAD_URL := "https://apps.nationalmap.gov/downloader/"
 const SIZES_MI: Array[int] = [3, 6, 12, 25]
 const RADII_MI: Array[int] = [3, 6, 12, 25, 0]  ## 0 = whole map.
@@ -45,6 +47,7 @@ var station := StationPanel.new()
 var results := ResultsPanel.new()
 var hud := Hud.new()
 var methods := MethodsPage.new()
+var download := DownloadDialog.new()
 
 # View options, read by main.gd.
 var coverage_mode := CoverageMode.SIGNAL
@@ -88,6 +91,9 @@ var _gps_text := LineEdit.new()
 var _gps_name := LineEdit.new()
 var _gps_kind: OptionButton
 var _gps_note := UiKit.note()
+var _gps_download: Button
+var _kept_box := VBoxContainer.new()
+var _kept_note := UiKit.note()
 var _focus_off: Button
 var _heat_button: Button
 var _spin: Button
@@ -347,7 +353,11 @@ func _build_terrain() -> Control:
 	_procedural_box.add_child(_mountain_box)
 	box.add_child(_procedural_box)
 
-	_real_box.add_child(UiKit.button("Get elevation data (opens browser)", func() -> void: OS.shell_open(DOWNLOAD_URL), DOWNLOAD_URL))
+	_real_box.add_child(UiKit.button("Download terrain...", func() -> void: download.open(), "By ZIP code or coordinates. Free, from the US Geological Survey."))
+	_kept_box.add_child(_kept_note)
+	_kept_box.add_child(UiKit.button("Delete downloads not in use", func() -> void: delete_tiles_pressed.emit(), "Frees disk space. The map on screen keeps its files. You can download the others again."))
+	_real_box.add_child(_kept_box)
+	_real_box.add_child(UiKit.button("USGS website (opens browser)", func() -> void: OS.shell_open(DOWNLOAD_URL), DOWNLOAD_URL))
 	_real_box.add_child(UiKit.button("Open elevation file...", open_files,
 			"GeoTIFF (.tif) from USGS, SRTM (.hgt), or a .json made by tools/dem_to_heightmap.py"))
 	_real_box.add_child(UiKit.note(HOW_TO_DOWNLOAD))
@@ -538,7 +548,7 @@ func open_gps() -> void:
 	_gps_name.text = ""
 	_gps_kind.select(PinKind.PIN)
 	_check_gps("")
-	_gps_dialog.popup_centered(Vector2i(460, 250))
+	_gps_dialog.popup_centered(Vector2i(460, 300))
 	_gps_text.grab_focus()
 
 
@@ -557,6 +567,13 @@ func _build_gps_dialog() -> void:
 	_gps_kind = UiKit.options(["Pin only", "A station", "A repeater"], 0, func(_i: int) -> void: pass)
 	box.add_child(UiKit.row("Put here", _gps_kind))
 	box.add_child(_gps_note)
+	_gps_download = UiKit.button("Download that area...", func() -> void:
+		var found := Gps.parse(_gps_text.text)
+		_gps_dialog.hide()
+		download.open(_gps_text.text)
+		# Dropped by itself once the map is there.
+		drop_wanted.emit(found["lat"], found["lon"], _gps_name.text.strip_edges(), _gps_kind.selected as PinKind))
+	box.add_child(_gps_download)
 	_gps_dialog.add_child(box)
 	_gps_dialog.register_text_enter(_gps_text)
 	_gps_dialog.register_text_enter(_gps_name)
@@ -570,6 +587,7 @@ func _build_gps_dialog() -> void:
 ## Dots instead of numbers wherever coordinates are typed in.
 func _mask_gps_fields() -> void:
 	_gps_text.secret = hide_gps
+	download.hide_gps = hide_gps
 
 
 ## Says how the pasted text was understood, before anything is dropped.
@@ -581,6 +599,14 @@ func _check_gps(text: String) -> void:
 	_gps_note.text = problem if not problem.is_empty() else "Coordinates read, and on this map." if hide_gps else "Reads as %s" % Gps.describe(found["lat"], found["lon"])
 	_gps_note.modulate = Color(1.0, 0.7, 0.55) if not problem.is_empty() and not text.is_empty() else Color.WHITE
 	_gps_dialog.get_ok_button().disabled = not problem.is_empty()
+	_gps_download.visible = not problem.is_empty() and not found.has("error") and UsgsTiles.may_cover(found["lat"], found["lon"])
+
+
+## How much downloaded terrain there is, hidden when there is none.
+func show_kept_tiles() -> void:
+	var kept := UsgsTiles.kept()
+	_kept_box.visible = kept["count"] > 0
+	_kept_note.text = "Downloaded terrain on this computer: %d file%s, %s." % [kept["count"], "" if kept["count"] == 1 else "s", UsgsTiles.megabytes(kept["bytes"])]
 
 
 func set_focused(on: bool) -> void:
@@ -696,10 +722,12 @@ func _build_dialogs() -> void:
 	_reset_dialog.title = "Reset the app?"
 	_reset_dialog.ok_button_text = "Reset"
 	_reset_dialog.dialog_autowrap = true
-	_reset_dialog.dialog_text = "This removes all GPS pins, stations and repeaters, puts every setting and the view back to the start, and closes the map. It cannot be undone. Your own files are not touched."
+	_reset_dialog.dialog_text = "This removes all GPS pins, stations and repeaters, puts every setting and the view back to the start, and closes the map. It cannot be undone. Your own files and downloaded terrain are not touched."
 	_reset_dialog.confirmed.connect(func() -> void: reset_confirmed.emit())
 	add_child(_reset_dialog)
 	_build_gps_dialog()
+	add_child(download)
+	_mask_gps_fields()
 	_open_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILES
 	_open_dialog.access = FileDialog.ACCESS_FILESYSTEM
 	_open_dialog.use_native_dialog = true
@@ -793,13 +821,15 @@ func _build_welcome(root: Control) -> void:
 	title.add_theme_font_size_override("font_size", 22)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(title)
+	var get_it := UiKit.button("Download terrain by ZIP code or coordinates...", func() -> void: download.open(), "Free, from the US Geological Survey.")
+	get_it.add_theme_font_size_override("font_size", 18)
+	box.add_child(get_it)
+	var open := UiKit.button("Open elevation file...", open_files, "GeoTIFF (.tif) from USGS, SRTM (.hgt), or a .json made by tools/dem_to_heightmap.py")
+	box.add_child(open)
 	var how := UiKit.note(HOW_TO_DOWNLOAD)
 	how.custom_minimum_size.x = 480
 	box.add_child(how)
-	var open := UiKit.button("Open elevation file...", open_files, "GeoTIFF (.tif) from USGS, SRTM (.hgt), or a .json made by tools/dem_to_heightmap.py")
-	open.add_theme_font_size_override("font_size", 18)
-	box.add_child(open)
-	box.add_child(UiKit.button("Get elevation data (opens browser)", func() -> void: OS.shell_open(DOWNLOAD_URL), DOWNLOAD_URL))
+	box.add_child(UiKit.button("USGS website (opens browser)", func() -> void: OS.shell_open(DOWNLOAD_URL), DOWNLOAD_URL))
 	_welcome.add_child(UiKit.pad(box, 20))
 	root.add_child(_welcome)
 
