@@ -1,7 +1,8 @@
 class_name OrbitCamera
 extends Camera3D
 ## Map-style camera that circles a point on the ground (the pivot).
-##   Right-drag: orbit     Middle-drag: pan      Wheel: zoom toward the cursor
+##   Left-drag: pan (main.gd starts it, as a drag may also move a station)
+##   Right-drag: orbit     Wheel: zoom toward the cursor
 ##   Trackpad (macOS): pinch or two-finger scroll up and down to zoom
 ##   T: top-down on/off    Home: show the whole map
 
@@ -10,6 +11,7 @@ const GROUND_CLEARANCE := 2.0   ## Keeps the camera above the hills (m).
 const ORBIT_SPEED := 0.006      ## Radians per pixel dragged.
 const SPIN_SPEED := TAU / 60.0   ## Automatic rotation: once around a minute.
 const ZOOM_STEP := 0.85
+const SWIPE_ZOOM := 0.25        ## Wheel clicks for each unit of a two-finger swipe, which sends many.
 const PANEL_WIDTH_PX := 340.0   ## The view is centerd in the space beside the panel.
 
 signal top_down_changed(enabled: bool)
@@ -21,6 +23,12 @@ var yaw := 0.0                  ## 0 = looking north.
 var pitch := deg_to_rad(-38.0)  ## Negative = looking down.
 var distance := 1000.0
 var top_down := false
+
+# How fast the map answers, set on the View tab. 1 = as usual, 0 = not at all.
+var look_speed := 1.0
+var wheel_speed := 1.0
+var swipe_speed := 1.0
+var pinch_speed := 1.0
 
 ## Turns the map clockwise by itself.
 var spinning := false:
@@ -82,6 +90,11 @@ func look_at_spot(x: float, z: float) -> void:
 	_apply()
 
 
+## Slides the map along with the mouse until the left button is let go.
+func start_pan() -> void:
+	_panning = true
+
+
 ## Meters of ground covered by one screen pixel at the pivot. Also used for
 ## the on-screen scale bar.
 func meters_per_pixel() -> float:
@@ -110,19 +123,16 @@ func _unhandled_input(event: InputEvent) -> void:
 		match event.button_index:
 			MOUSE_BUTTON_RIGHT:
 				_orbiting = not top_down
-			MOUSE_BUTTON_MIDDLE:
-				_panning = true
 			MOUSE_BUTTON_WHEEL_UP:
-				_zoom(ZOOM_STEP, event.position)
+				_zoom(pow(ZOOM_STEP, wheel_speed), event.position)
 			MOUSE_BUTTON_WHEEL_DOWN:
-				_zoom(1.0 / ZOOM_STEP, event.position)
+				_zoom(pow(ZOOM_STEP, -wheel_speed), event.position)
 	# A Mac trackpad (or Magic Mouse) sends gestures, not wheel clicks.
 	elif event is InputEventMagnifyGesture and event.factor > 0.0:
-		_zoom(1.0 / event.factor, event.position)  # pinching out (factor > 1) moves in
+		_zoom(pow(event.factor, -pinch_speed), event.position)  # pinching out (factor > 1) moves in
 	elif event is InputEventPanGesture and absf(event.delta.y) > absf(event.delta.x):
 		# Scrolling up gives a negative delta, as a wheel turned up: move in.
-		# One unit of delta is about one wheel click.
-		_zoom(pow(ZOOM_STEP, clampf(-event.delta.y, -3.0, 3.0)), event.position)
+		_zoom(pow(ZOOM_STEP, clampf(-event.delta.y, -3.0, 3.0) * SWIPE_ZOOM * swipe_speed), event.position)
 	elif event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_T:
 			set_top_down(not top_down)
@@ -136,12 +146,12 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and not event.pressed:
 		if event.button_index == MOUSE_BUTTON_RIGHT:
 			_orbiting = false
-		elif event.button_index == MOUSE_BUTTON_MIDDLE:
+		elif event.button_index == MOUSE_BUTTON_LEFT:
 			_panning = false
 	elif event is InputEventMouseMotion:
 		if _orbiting:
-			yaw = wrapf(yaw - event.relative.x * ORBIT_SPEED, -PI, PI)
-			pitch = clampf(pitch - event.relative.y * ORBIT_SPEED, deg_to_rad(-89.0), deg_to_rad(-3.0))
+			yaw = wrapf(yaw - event.relative.x * ORBIT_SPEED * look_speed, -PI, PI)
+			pitch = clampf(pitch - event.relative.y * ORBIT_SPEED * look_speed, deg_to_rad(-89.0), deg_to_rad(-3.0))
 			_apply()
 		elif _panning:
 			var heading := 0.0 if top_down else yaw

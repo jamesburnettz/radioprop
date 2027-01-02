@@ -168,11 +168,14 @@ applications menu and can be started with `radioprop`.
 
 | Control | Action |
 |---|---|
-| Right-drag / middle-drag / wheel | Orbit / pan / zoom to the cursor |
+| Left-drag | Pan |
+| Right-drag | Look around |
+| Wheel | Zoom to the cursor |
 | Pinch, or two-finger scroll up and down (Mac trackpad) | Zoom to the cursor |
+| *View > Mouse* | How fast looking around and zooming go |
 | T, Home | Top-down view, whole map |
 | P | Place stations (Esc stops) |
-| Click, drag, Delete | Select, move, remove a station |
+| Click a station, drag it, Delete | Select, move, remove it |
 | F | See from the selected station, or from the top of a repeater (Esc leaves) |
 | W A S D, Space | Walk, jump |
 | Shift | Fly from here; Shift again to land |

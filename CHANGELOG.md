@@ -6,6 +6,8 @@ All notable changes to RadioProp are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.12.0] - 2027-01-02
+
 ### Added
 - *Download terrain*: type a ZIP code or coordinates and the app fetches the right
   USGS elevation tiles and opens them. *Standard* (a height every 100 ft) or
@@ -17,8 +19,15 @@ All notable changes to RadioProp are listed here. The format follows
   antennas, foliage loss, receiver sensitivity and power limit.
 - *Download that area* when a GPS pin is off the map. The pin drops by itself once
   the new map is loaded.
+- *View > Mouse and trackpad*: how fast looking around, the wheel, pinching and
+  two-finger swipes are. Swiping can be turned off.
 
 ### Changed
+- Drag with the left mouse button to pan, in place of the middle one, so a trackpad
+  can do it too. The right button still looks around, and dragging a station still
+  moves it. Clicks on the map now count when the button is let go, so a drag never
+  drops a station or opens a link.
+- Swiping two fingers up or down on a Mac trackpad zooms at a quarter of the speed.
 - Gaps in a tile that has land at sea level are taken as open sea, without trees,
   so island and coastal tiles such as Honolulu's now open.
 
@@ -75,5 +84,6 @@ First public test release. Formerly *GMRS Coverage Planner*.
 - Every station starts at 5 W.
 - `--selfcheck` also works with `--headless`.
 
+[0.12.0]: https://github.com/JamesBurnettZ/radioprop/releases/tag/v0.12.0
 [0.11.0]: https://github.com/JamesBurnettZ/radioprop/releases/tag/v0.11.0
 [0.10.0]: https://github.com/JamesBurnettZ/radioprop/releases/tag/v0.10.0

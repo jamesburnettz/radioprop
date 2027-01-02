@@ -1087,8 +1087,48 @@ func _test_trackpad() -> void:
 	_check(gesture.call(pinch) > 1.15, "pinching in moves out")
 	var scroll := InputEventPanGesture.new()
 	scroll.delta = Vector2(0.0, -1.0)
-	_near(gesture.call(scroll), OrbitCamera.ZOOM_STEP, 0.001, "two fingers up moves in like one wheel click")
+	_near(gesture.call(scroll), pow(OrbitCamera.ZOOM_STEP, OrbitCamera.SWIPE_ZOOM), 0.001, "two fingers up moves in, slower than a wheel click")
 	scroll.delta = Vector2(0.0, 1.0)
-	_near(gesture.call(scroll), 1.0 / OrbitCamera.ZOOM_STEP, 0.001, "two fingers down moves out")
+	_near(gesture.call(scroll), pow(OrbitCamera.ZOOM_STEP, -OrbitCamera.SWIPE_ZOOM), 0.001, "two fingers down moves out")
+	camera.swipe_speed = 2.0
+	_near(gesture.call(scroll), pow(OrbitCamera.ZOOM_STEP, -2.0 * OrbitCamera.SWIPE_ZOOM), 0.001, "twice as far with the swipe speed doubled")
+	camera.swipe_speed = 0.0
+	_near(gesture.call(scroll), 1.0, 0.0, "and not at all with it off")
+	pinch.factor = 1.25
+	camera.pinch_speed = 0.5
+	_near(gesture.call(pinch), pow(1.25, -0.5), 0.001, "pinching at half speed")
+	var wheel := InputEventMouseButton.new()
+	wheel.button_index = MOUSE_BUTTON_WHEEL_UP
+	wheel.pressed = true
+	_near(gesture.call(wheel), OrbitCamera.ZOOM_STEP, 0.001, "a wheel click")
+	camera.wheel_speed = 0.5
+	_near(gesture.call(wheel), pow(OrbitCamera.ZOOM_STEP, 0.5), 0.001, "and one at half speed")
+	print("Dragging the view")
+	# [turned, slid] by a drag of 50 pixels, and whether moving on after letting go does nothing.
+	var drag := func(button: MouseButton) -> Array:
+		var yaw := camera.yaw
+		var pivot := camera.pivot
+		var press := InputEventMouseButton.new()
+		press.button_index = button
+		press.pressed = true
+		camera._unhandled_input(press)
+		if button == MOUSE_BUTTON_LEFT:
+			camera.start_pan()
+		var move := InputEventMouseMotion.new()
+		move.relative = Vector2(50, 0)
+		camera._input(move)
+		var did := [camera.yaw != yaw, camera.pivot != pivot]
+		press.pressed = false
+		camera._input(press)
+		yaw = camera.yaw
+		pivot = camera.pivot
+		camera._input(move)
+		return did + [camera.yaw == yaw and camera.pivot == pivot]
+	_check(drag.call(MOUSE_BUTTON_LEFT) == [false, true, true], "the left button slides the map")
+	_check(drag.call(MOUSE_BUTTON_RIGHT) == [true, false, true], "the right button turns the view")
+	_check(drag.call(MOUSE_BUTTON_MIDDLE) == [false, false, true], "the middle one does nothing")
+	camera.set_top_down(true)
+	_check(drag.call(MOUSE_BUTTON_LEFT) == [false, true, true], "from straight above the left button slides it too")
+	_check(drag.call(MOUSE_BUTTON_RIGHT) == [false, false, true], "and the right one does not turn it: north stays up")
 	camera.free()
 	terrain.free()
