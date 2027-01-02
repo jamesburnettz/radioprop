@@ -10,7 +10,6 @@
 #pragma once
 
 #include <godot_cpp/classes/array_mesh.hpp>
-#include <godot_cpp/classes/image.hpp>
 #include <godot_cpp/classes/object.hpp>
 #include <godot_cpp/classes/ref_counted.hpp>
 #include <godot_cpp/core/class_db.hpp>
@@ -197,8 +196,6 @@ protected:
 public:
 	enum Surroundings { AREA, OPEN, SUBURBAN, URBAN, VEHICLE, BUILDING };
 	enum NoiseLevel { NOISE_NONE, NOISE_RURAL, NOISE_SUBURBAN, NOISE_URBAN };
-	// What the buildings of a map's layers are used for.
-	enum BuildingUse { BUILDINGS_OFF, BUILDINGS_AROUND, BUILDINGS_ALL };
 	// Link margin (dB) at which each color tier starts.
 	static constexpr double kStrong = 20.0, kUsable = 6.0, kMarginal = 0.0;
 
@@ -219,7 +216,6 @@ public:
 	FIELD(double, refractivity, 301.0)
 	FIELD(int64_t, climate, 5)
 	FIELD(double, vehicle_loss_db, 8.0) // typical assumption; not from a standard
-	FIELD(int64_t, buildings, BUILDINGS_ALL) // used only on maps with building layers
 
 	Ref<EnvSettings> copy() const;
 	double f_mhz() const; // where everyone listens
@@ -234,7 +230,6 @@ public:
 	static Dictionary limits();
 	static TypedArray<String> surroundings_names();
 	static TypedArray<String> noise_names();
-	static TypedArray<String> building_use_names();
 	static TypedArray<Dictionary> confidence_presets();
 	static double strong_db() { return kStrong; }
 	static double usable_db() { return kUsable; }
@@ -242,7 +237,6 @@ public:
 };
 VARIANT_ENUM_CAST(EnvSettings::Surroundings);
 VARIANT_ENUM_CAST(EnvSettings::NoiseLevel);
-VARIANT_ENUM_CAST(EnvSettings::BuildingUse);
 
 // One person's radio, antenna, cable and surroundings.
 class StationConfig : public RefCounted {
@@ -328,9 +322,6 @@ protected:
 	FIELD(Dictionary, geo, Dictionary())                   // {"lat", "lon"} of the center, or empty
 	FIELD(PackedByteArray, landcover, PackedByteArray())   // NLCD class per sample, or empty
 	FIELD(TypedArray<PackedVector2Array>, outlines, TypedArray<PackedVector2Array>()) // border lines, world x, z
-	// Height in whole meters of the building at each sample, 0 for none, or empty.
-	// Filled in from MapLayers.
-	FIELD(PackedByteArray, buildings, PackedByteArray())
 
 	static Ref<TerrainData> create(const PackedFloat32Array &p_heights, int64_t p_nx, int64_t p_nz, double p_cell_m);
 	Vector2 size_m() const { return Vector2(nx - 1, nz - 1) * (real_t)cell_m; }
@@ -342,7 +333,6 @@ protected:
 	Dictionary sample_profile(const Vector2 &a, const Vector2 &b, double max_step_m) const;
 	Vector2 to_lat_lon(double x, double z) const;
 	Vector2 from_lat_lon(double lat, double lon) const;
-	int64_t sample_index(double x, double z) const; // nearest sample, clamped to the map
 	static void locate(double lat_deg, double lon_deg, double x, double z, double &out_lat, double &out_lon);
 	static PackedFloat64Array offset_to_lat_lon(double lat_deg, double lon_deg, double x, double z);
 };
@@ -419,87 +409,6 @@ public:
 	static double height_at(const String &path, double lat, double lon);
 };
 
-// Boundaries, named places and buildings from a folder made by tools/map_layers.py,
-// cut to one real map. load() runs on a worker thread; after that the object is
-// only read, so it may be used from any thread.
-class MapLayers : public RefCounted {
-	GDCLASS(MapLayers, RefCounted)
-protected:
-	static void _bind_methods();
-
-public:
-	enum Kind { AREAS, LINES, POINTS, BUILDINGS };
-	static constexpr double kTileMargin = 0.01; // degrees a building may reach past its tile
-
-	struct Feature {
-		String name, info;
-		Rect2 box;            // world x, z
-		Vector3 label;        // on the ground
-		uint32_t first = 0;   // first ring, in Layer::ring_start
-		uint32_t rings = 0;
-	};
-	struct Layer {
-		String id, title;
-		int64_t kind = AREAS;
-		Color color;
-		bool shown = true;
-		int64_t count = 0; // in the whole file, not just on this map
-		std::vector<Feature> features;
-		std::vector<uint32_t> ring_start; // into points, plus one past the end
-		std::vector<Vector3> points;      // world x, ground y, z
-	};
-	struct Building {
-		uint32_t first = 0; // into building_points
-		uint8_t count = 0;
-		uint8_t use = 0;       // index into occupancy
-		uint16_t height_dm = 0; // top bit: measured, not estimated
-		double height_m() const { return (height_dm & 0x7fff) * 0.1; }
-		bool measured() const { return (height_dm & 0x8000) != 0; }
-	};
-
-	FIELD(String, title, "")
-	FIELD(String, path, "")
-	FIELD(PackedStringArray, occupancy, PackedStringArray())
-	FIELD(PackedByteArray, building_grid, PackedByteArray()) // as TerrainData::buildings
-
-	static Dictionary load(const String &manifest_path, const Ref<TerrainData> &terrain);
-	static double progress();
-	static Vector2 to_world(double lat0, double lon0, double lat, double lon);
-
-	int64_t layer_count() const { return (int64_t)layers.size(); }
-	Dictionary layer_info(int64_t layer) const;
-	Dictionary feature(int64_t layer, int64_t index) const;
-	int64_t building_count() const { return (int64_t)buildings.size(); }
-	PackedVector2Array screen_lines(int64_t layer, const Transform3D &camera, const Projection &projection, const Vector2 &size, double min_px) const;
-	Dictionary screen_points(int64_t layer, const Transform3D &camera, const Projection &projection, const Vector2 &size) const;
-	Dictionary screen_labels(int64_t layer, const Transform3D &camera, const Projection &projection, const Vector2 &size, double min_px) const;
-	Dictionary area_at(int64_t layer, double x, double z) const;
-	Dictionary building_at(double x, double z) const;
-	TypedArray<Dictionary> find(const String &text, int64_t limit) const;
-	Ref<Image> building_image(int64_t max_px) const;
-	Ref<ArrayMesh> building_mesh(const Vector2 &center, double radius_m, int64_t max_buildings) const;
-
-private:
-	std::vector<Layer> layers;
-	std::vector<Building> buildings;
-	std::vector<Vector2> building_points; // world x, z
-	Ref<TerrainData> terrain;
-	double lat0 = 0.0, lon0 = 0.0, north_radius = 1.0, east_radius = 1.0; // the map's projection
-	// Buildings by square of the map, for finding the one under a spot.
-	double bucket_m = 64.0;
-	int64_t buckets_x = 0, buckets_z = 0;
-	std::vector<uint32_t> bucket_start, bucket_items;
-
-	String read_shapes(Layer &layer, const String &file, const Rect2 &geo_box, const Rect2 &world);
-	String read_buildings(const String &file, const Rect2 &geo_box, const Rect2 &world);
-	void index_buildings();
-	void rasterize(uint8_t *grid, int64_t w, int64_t h, double x0, double z0, double step_x, double step_z) const;
-	bool inside_building(const Building &b, double x, double z) const;
-	Rect2 building_box(const Building &b) const;
-	Vector2 world(double lat, double lon) const;
-};
-VARIANT_ENUM_CAST(MapLayers::Kind);
-
 class Gps : public RefCounted {
 	GDCLASS(Gps, RefCounted)
 protected:
@@ -544,25 +453,8 @@ public:
 
 struct PathResult {
 	double distance_m = 0, step_m = 0, free_space = 0, basic_loss = 0, vegetation = 0, vegetation_m = 0;
-	double building_loss = 0; // buildings in the way, beyond what the terrain costs
 	std::vector<float> heights;
-	std::vector<float> buildings; // building height at each profile point, or empty
 	Sight los;
-};
-
-// Which buildings on a path the surroundings loss already stands for: all those
-// closer than near_a to one end or near_b to the other, and anywhere those no
-// taller than roofs_m.
-struct BuildingSkip {
-	double near_a = 0.0, near_b = 0.0, roofs_m = 0.0;
-};
-
-// How built up the land around a spot is, from building footprints.
-struct BuiltUp {
-	double share = 0;       // of the land covered by buildings, 0..1
-	double height_m = 0;    // mean height of those buildings
-	int64_t kind = EnvSettings::OPEN; // or SUBURBAN or URBAN
-	double weight = 0;      // how much of that kind's street loss applies, 0..1
 };
 
 // Combines every model into "how strong is A's signal at B?". Create one on the
@@ -577,8 +469,6 @@ public:
 	Ref<TerrainData> terrain;
 	Ref<Vegetation> veg;
 	Ref<EnvSettings> env;
-	PackedByteArray buildings; // the terrain's, taken when created; empty when not used
-	bool building_obstacles = false;
 	double f_mhz = 462.6;
 	int64_t group = 0;
 	double sensitivity = -115.0; // including the effect of local noise, dBm
@@ -592,19 +482,11 @@ public:
 	double get_sensitivity() const { return sensitivity; }
 	bool get_duplex() const { return duplex; }
 
-	void path(const Vector2 &a, Vector2 b, double h_a, double h_b, int64_t max_points, PathResult &r, const BuildingSkip &skip = BuildingSkip()) const;
-	Dictionary path_bind(const Vector2 &a, const Vector2 &b, double h_a, double h_b, int64_t max_points, double near_a, double near_b, double roofs_m) const;
-	double building_at(double x, double z) const;
-	BuiltUp built_up(double x, double z) const;
-	Dictionary built_up_bind(const Vector2 &at) const;
-	static BuiltUp classify(double share, double height_m);
-	static Dictionary classify_bind(double share, double height_m);
-	BuildingSkip skip_for(const StationConfig &a, const StationConfig &b) const;
-	double roofs_around(const StationConfig &s) const;
+	void path(const Vector2 &a, Vector2 b, double h_a, double h_b, int64_t max_points, PathResult &r) const;
+	Dictionary path_bind(const Vector2 &a, const Vector2 &b, double h_a, double h_b, int64_t max_points) const;
 	double clutter(const StationConfig &a, const StationConfig &b, double d_m) const;
 	double clutter_bind(const Ref<StationConfig> &a, const Ref<StationConfig> &b, double d_m) const { return clutter(**a, **b, d_m); }
 	int64_t surroundings_of(const StationConfig &s) const;
-	int64_t surroundings_of(const StationConfig &s, double &weight) const;
 	int64_t surroundings_of_bind(const Ref<StationConfig> &s) const { return surroundings_of(**s); }
 	Dictionary link(const Ref<StationConfig> &a, const Ref<StationConfig> &b, int64_t max_points) const;
 	TypedArray<Dictionary> network(const TypedArray<StationConfig> &stations, int64_t max_points, bool first_only) const;
@@ -615,8 +497,6 @@ private:
 	double short_margin = 0.0;
 	double confidence_margin() const;
 	bool mapped_town(const StationConfig &s) const;
-	double building_loss(const Vector2 &a, const Vector2 &b, const float *heights, int count, double step_m, double h_a, double h_b,
-			double terrain_v, const BuildingSkip &skip, std::vector<float> &out_heights) const;
 	static Dictionary through_repeater(const Dictionary &direct, const std::vector<Dictionary> &legs_a, const std::vector<Dictionary> &legs_b);
 };
 

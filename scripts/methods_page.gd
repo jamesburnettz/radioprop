@@ -58,12 +58,6 @@ Aev = Am (1 - exp(-d gamma / Am)), where d is the path length below the tree top
 [font_size=18]Surroundings (typical assumptions)[/font_size]
 Urban: Longley's urban factor for this model, 16.5 + 15 log(f/100) - 0.19 d dB, with f in MHz and d in miles (OT Report 78-144, 1978). Suburban: the same less Hata's suburban correction (IEEE Trans. VT-29, 1980). Both fade to zero as the antenna rises to roof height (ITU-R P.2108 clutter heights); that fade is a simplification of ours. One correction is used per link. Where real land cover picks the surroundings, the loss is scaled by the share of built-up land within 1,000 ft (our simplification), because the land cover map also marks country roads as developed. Inside a building: median for a traditional building, ITU-R P.2109-2, about 11.5 dB; modern insulated buildings can be near 30 dB. Inside a vehicle: 8 dB, a typical assumption. Body loss: 3 dB for handhelds, a typical assumption, and none when the handheld is connected to a car or mast antenna. All can be edited.
 
-[font_size=18]Buildings (from map layers)[/font_size]
-Footprints and heights come from the USGS National Structures Dataset, which carries FEMA's USA Structures footprints. Where a building has no measured height, it gets the middle (median) measured height of buildings of the same use and size in the same download, our estimate. On the map each building is laid onto the nearest elevation sample. The Area tab chooses how they are used:
-[b]Around the antennas.[/b] Within 1,000 ft of each antenna the app measures the share of ground under roofs and the typical roof height, and names the surroundings by the Local Climate Zones of Stewart and Oke (Bull. Amer. Meteor. Soc. 93, 2012): under 5%% covered is open land; 40%% or more, or 20%% or more with roofs at least 33 ft high, is urban; anything between is suburban. A thin suburb, 5 to 20%% covered, pays a matching share of the suburban loss (our simplification). This takes the place of the Area setting and of land cover.
-[b]In the way.[/b] Single knife-edge diffraction (ITU-R P.526) over the building that cuts deepest into the first Fresnel zone, less what the terrain's own worst point already costs. A low antenna that pays the street loss already pays for the town around it, so buildings within 1,000 ft of it, and roofs up to 33 ft (suburban) or 49 ft (urban) anywhere on the path, are left to that loss (P.2108 clutter heights; our simplification). Only taller buildings farther out count again.
-[b]Limits:[/b] buildings are checked only at the points of the path profile, so a narrow building between two points can be missed. Signals that go around buildings, through them, or bounce off them are not modeled. Footprints and heights can be years old.
-
 [font_size=18]Radio noise (assumption)[/font_size]
 Man-made noise figures from ITU-R P.372-18, Tables 1 and 2, at the noisier tenth of the time, combined with an assumed 6 dB receiver noise figure. That table stops at 250 MHz, so it covers 2 meters, but using it for 70 cm and GMRS is an extrapolation. Noise is much stronger on 2 meters: expect it to set the limit there. A noisy charger or engine nearby can be far worse.
 
@@ -83,8 +77,8 @@ Link margin is received power minus the weakest usable signal. Strong: 20 dB or 
 The published models are metric, so the app calculates in meters and converts for the screen and exported files. Formulas above are rewritten for miles and feet. Ground conductivity stays in S/m, the only unit in common use.
 
 [font_size=18]What is not modeled[/font_size]
-Multipath fading in detail, rain, reflections from buildings, interference from other users, repeater timing, CTCSS/DCS tones, antenna mismatch (SWR), and weather ducting. Terrain between elevation samples is unknown.
+Multipath fading in detail, rain, individual buildings, interference from other users, repeater timing, CTCSS/DCS tones, antenna mismatch (SWR), and weather ducting. Terrain between elevation samples is unknown.
 
 [font_size=18]Data credits[/font_size]
-Elevation: USGS 3D Elevation Program, 1 arc-second, courtesy of the U.S. Geological Survey. Land cover: National Land Cover Database 2021, USGS / MRLC. County border: U.S. Census Bureau TIGERweb. Map layers: USGS National Map, Governmental Unit Boundaries and National Structures Dataset (with FEMA USA Structures). ITM: NTIA Institute for Telecommunication Sciences. Engine: Godot.
+Elevation: USGS 3D Elevation Program, 1 arc-second, courtesy of the U.S. Geological Survey. Land cover: National Land Cover Database 2021, USGS / MRLC. County border: U.S. Census Bureau TIGERweb. ITM: NTIA Institute for Telecommunication Sciences. Engine: Godot.
 """ % [check, Regulations.note(Regulations.Band.BAND_GMRS)]

@@ -44,8 +44,7 @@ RadioProp stands on the work of others:
 | **Elevation** | [USGS 3D Elevation Program (3DEP)](https://www.usgs.gov/3d-elevation-program), U.S. Geological Survey |
 | **Land cover** | [National Land Cover Database (NLCD) 2021](https://www.mrlc.gov/), USGS / Multi-Resolution Land Characteristics Consortium |
 | **County borders** | [U.S. Census Bureau](https://www.census.gov/geographies/mapping-files.html) TIGER/Line |
-| **Map layers** | [USGS National Map](https://apps.nationalmap.gov/downloader/): Governmental Unit Boundaries and the National Structures Dataset, with FEMA [USA Structures](https://gis-fema.hub.arcgis.com/pages/usa-structures) footprints |
-| **Radio science** | ITU-R recommendations P.525 (free space), P.526 (diffraction), P.530 (Fresnel clearance) and P.833 (vegetation); Stewart and Oke's Local Climate Zones (2012) for built-up land |
+| **Radio science** | ITU-R recommendations P.525 (free space), P.526 (diffraction), P.530 (Fresnel clearance) and P.833 (vegetation) |
 | **Regulations** | FCC rules, 47 CFR Part 95 (GMRS) and Part 97 (amateur service) |
 | **Engine** | [Godot Engine](https://godotengine.org) and [godot-cpp](https://github.com/godotengine/godot-cpp), MIT license, including [Jolt Physics](https://github.com/jrouwe/JoltPhysics) |
 
@@ -57,7 +56,6 @@ RadioProp stands on the work of others:
 - [Quick start](#quick-start)
 - [Controls](#controls)
 - [Using your own terrain](#using-your-own-terrain)
-- [Map layers: boundaries, places and buildings](#map-layers-boundaries-places-and-buildings)
 - [How it works](#how-it-works)
 - [Licensing and responsible use](#licensing-and-responsible-use)
 - [Building from source](#building-from-source)
@@ -90,10 +88,6 @@ RadioProp stands on the work of others:
 - Woodland from NLCD land cover; open, suburban or urban surroundings (plus inside a
   vehicle or building) and radio noise; ground permittivity and conductivity,
   refractivity and climate for ITM.
-- **Map layers** from the USGS National Map: county, city and other boundaries,
-  fire and EMS stations, police, hospitals, schools and other named places, and
-  every building footprint with its height. Find a place by name and put a
-  station there. Buildings set each antenna's surroundings and can block paths.
 - Stations keep their **GPS position** across maps. Paste coordinates from
   Google Maps to drop a station, repeater or pin on an exact spot.
 
@@ -202,43 +196,6 @@ python tools/dem_to_heightmap.py USGS_1_n39w080.tif USGS_1_n38w080.tif USGS_1_n3
   --outline county.geojson --name "Augusta County, Virginia" -o data/augusta_va
 ```
 
-## Map layers: boundaries, places and buildings
-
-RadioProp can show boundaries, named places and buildings from the USGS National
-Map, and use the buildings in its calculations. They come as large state
-downloads, so convert them once:
-
-1. On the [USGS download page](https://apps.nationalmap.gov/downloader/), choose
-   **Boundaries - National Boundary Dataset** and **Structures - National Structures
-   Dataset**, set the extent to **State**, and download your state's
-   `GOVTUNIT_<State>_State_GPKG` and `STRUCT_<State>_State_GDB` (GeoPackage or File
-   GDB both work).
-2. Convert them with [`tools/map_layers.py`](tools/map_layers.py) (Python 3 with
-   pyogrio, shapely and numpy):
-
-   ```sh
-   pip install pyogrio shapely numpy
-   python tools/map_layers.py GOVTUNIT_Texas_State_GPKG.gpkg STRUCT_Texas_State_GDB.gdb -o texas_layers
-   ```
-
-   Texas, with 11 million buildings, takes about a minute and makes a 220 MB
-   folder. `--no-buildings` leaves the footprints out.
-3. Load a real elevation map, then press **Open map layers** on the **Terrain** tab
-   and choose `layers.json` in that folder. The layers come back by themselves on
-   every map inside them.
-
-The **View** tab turns each layer on and off. Click a place on the map to drop a
-pin or put a station or repeater there, or search for it by name on the
-**Terrain** tab. The cursor readout names the city, county and state, and the
-building under it with its height (measured, or estimated from similar
-buildings). Close in, buildings stand up in 3D.
-
-On the **Area** tab, **Buildings** chooses how they are used:
-*Around antennas* measures how built up it is within 1,000 ft of each antenna and
-sets its surroundings from that; *Around and in the way* also counts tall
-buildings that block a path, by knife-edge diffraction. *Methods* in the app
-explains both.
-
 ## How it works
 
 | Part | Model | Notes |
@@ -247,7 +204,6 @@ explains both.
 | Short paths | Free space (ITU-R P.525) joined to two-ray ground reflection, with knife-edge diffraction (ITU-R P.526) | Blends into ITM between 0.6 and 1.2 miles. |
 | Line of sight | Terrain profile over a 4/3 earth radius; first Fresnel zone with 60% clearance (ITU-R P.530) | Trees and buildings count as losses, not as blockers. |
 | Foliage | ITU-R P.833, capped by diffraction over the canopy | Uses mapped woodland, not single trees. |
-| Buildings | Surroundings from building cover (Stewart and Oke Local Climate Zones); knife-edge diffraction (ITU-R P.526) over the worst building in the way | Needs map layers. Reflections and paths around buildings are not modeled. |
 | Antennas | sin<sup>n</sup>(θ) patterns matched to each antenna's gain | Ground-plane and vehicle-roof effects are simplified assumptions. |
 | Repeaters | Two hops, each direction as good as its weaker hop; 1.5 dB duplexer loss | Access tones, interference and receiver overload are not modeled. |
 | Variability | ITM time / location / situation statistics | *Typical* or *Conservative* confidence. |
@@ -255,8 +211,7 @@ explains both.
 The radio model, coverage engine and file import are written in C++ as a Godot
 GDExtension; the interface and 3D scene are GDScript.
 
-**Limits:** without map layers, buildings are only typical assumptions; reflections
-from buildings are never modeled; cable losses are typical values (check your
+**Limits:** buildings are not modeled; cable losses are typical values (check your
 cable's datasheet); local band plans are not checked. See *Methods* in the app for
 the full list with sources.
 
@@ -297,7 +252,7 @@ native/             C++ source (src/) and NTIA's ITM (itm/), build script
 packaging/          Windows zip, Linux .deb/.rpm and macOS .dmg scripts
 scenes/ scripts/ shaders/   Godot scene, GDScript and terrain shader
 tests/              Test suite
-tools/              Elevation and map layer converters (Python)
+tools/              Elevation converter (Python)
 ```
 
 ## Contributing

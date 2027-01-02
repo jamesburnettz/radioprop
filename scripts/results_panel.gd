@@ -123,7 +123,7 @@ static func _dbm(v: float) -> String:
 static func to_csv(links: Array[Dictionary], confidence: String, f_mhz: float) -> String:
 	var lines := PackedStringArray([
 		"# Estimates, not guarantees. Frequency: %.4f MHz. Confidence: %s" % [f_mhz, confidence.replace(",", ";")],
-		"from,to,distance_miles,dbm_at_to,dbm_at_from,margin_at_to_db,margin_at_from_db,line_of_sight,obstruction_miles_from_start,obstruction_height_above_line_ft,free_space_db,terrain_db,vegetation_db,surroundings_db,cable_db,main_loss,verdict,via_repeater,verdict_without_repeater,buildings_db"])
+		"from,to,distance_miles,dbm_at_to,dbm_at_from,margin_at_to_db,margin_at_from_db,line_of_sight,obstruction_miles_from_start,obstruction_height_above_line_ft,free_space_db,terrain_db,vegetation_db,surroundings_db,cable_db,main_loss,verdict,via_repeater,verdict_without_repeater"])
 	for r in links:
 		var los: Dictionary = r["los"]
 		var blocked: bool = los["status"] == LineOfSight.Status.BLOCKED
@@ -135,8 +135,7 @@ static func to_csv(links: Array[Dictionary], confidence: String, f_mhz: float) -
 			"%.1f" % Units.to_feet(los["above_line_m"]) if blocked else "",
 			_number(r["free_space"]), _number(r["basic_loss"] - r["free_space"]), _number(r["vegetation"]),
 			_number(r["clutter"]), _number(r["feed"]), r["cause"], r["verdict"],
-			r.get("via", ""), r["direct"]["verdict"] if r.has("direct") else "",
-			_number(r.get("building_loss", 0.0))])))
+			r.get("via", ""), r["direct"]["verdict"] if r.has("direct") else ""])))
 	return "\n".join(lines) + "\n"
 
 

@@ -64,20 +64,11 @@ var _press_person: Person
 var _dragging := false
 var _wood_timer := Timer.new()
 var _fresnel := Node3D.new()
-var map_layers: MapLayers       ## Boundaries, places and buildings on this map, or null.
-var buildings := Buildings.new()
-var _layers_path := ""          ## Their layers.json, opened again with each real map.
-var _layers_shown := {}         ## Which show, by layer id, kept across maps.
-var _layers_task := -1
-var _layers_queued := false     ## Load again once the running load ends.
-var _simulate_after_layers := {}  ## Saved run to repeat once the layers are in.
-var _solid_buildings := false   ## Solid buildings wanted now.
-const BUILDING_MAP_PX := 8192   ## Longest side of the building shading on the ground.
 
 
 func _ready() -> void:
 	camera.terrain = terrain
-	for node: Node in [walker, flyer, trees, _fresnel, _bubbles, _wood_timer, _save_timer, buildings]:
+	for node: Node in [walker, flyer, trees, _fresnel, _bubbles, _wood_timer, _save_timer]:
 		add_child(node)
 	_wood_timer.one_shot = true
 	_wood_timer.wait_time = 0.25
@@ -116,18 +107,6 @@ func _ready() -> void:
 		_show_away()
 		_save())
 	ui.environment.changed.connect(_mark_stale)
-	ui.layers.open_chosen.connect(func(path: String) -> void:
-		_layers_path = path
-		_load_layers())
-	ui.layers.remove_pressed.connect(func() -> void:
-		_layers_path = ""
-		_use_layers(null, "")
-		_save())
-	ui.layers.shown_changed.connect(func() -> void:
-		_layers_shown.merge(ui.layers.shown_by_id(), true)
-		_show_layers()
-		_save())
-	ui.layers.place_action.connect(_on_place_action)
 	ui.environment.woodland_changed.connect(func() -> void:
 		_mark_stale()
 		_wood_timer.start())
@@ -189,13 +168,6 @@ func _recall() -> void:
 				_away.append(data)
 	if saved.get("field_of_view") is float:
 		ui.hud.field_of_view = saved["field_of_view"]
-	if saved.get("layers") is Dictionary:
-		var kept: Dictionary = saved["layers"]
-		if kept.get("path") is String:
-			_layers_path = kept["path"]
-		if kept.get("shown") is Dictionary:
-			_layers_shown = kept["shown"]
-		ui.layers.restore_options(kept.get("names") != false, kept.get("solid") != false)
 	if _is_map(saved.get("map")):
 		_recalled = saved
 		_start(saved["map"])
@@ -213,7 +185,6 @@ func _save() -> void:
 		"selected": selected.config.label if selected != null else "", "tab": ui.tab, "field_of_view": ui.hud.field_of_view,
 		"simulated": heat != null or _running != null, "table_open": ui.results.visible or (_running != null and not _hide_table), "coverage_of": ui.coverage_station,
 		"only_link": _focus_key if ui.overlay.focused else "",
-		"layers": {"path": _layers_path, "shown": _layers_shown, "names": ui.layers.show_names, "solid": ui.layers.solid_buildings},
 	})
 
 
@@ -484,7 +455,6 @@ func _finish_terrain(result: Dictionary) -> void:
 	links = []
 	_stale = false
 	var was := people.map(_person_data)  # while the old map can still say where they are
-	_use_layers(null, "")
 	terrain.show_terrain(result["terrain"])
 	camera.frame_map()
 	ui.show_terrain_info(terrain.data, terrain.contour_interval())
@@ -506,15 +476,8 @@ func _finish_terrain(result: Dictionary) -> void:
 		if saved.get("tab") is float:
 			ui.tab = int(saved["tab"])
 		if saved.get("simulated") == true and not people.is_empty() and not fell_back:
-			if _layers_wanted():
-				_simulate_after_layers = saved  # with the buildings, as last time
-			else:
-				_repeat_simulation(saved)
+			_repeat_simulation(saved)
 	_bring_back()
-	if _layers_wanted():
-		_load_layers()
-	elif not _layers_path.is_empty():
-		ui.layers.show_layers(null, "Map layers need a map from real elevation data. They come back with one.")
 	_save()
 
 
@@ -541,114 +504,6 @@ func _plant_trees() -> void:
 	for p in people:
 		near.append(Vector2(p.position.x, p.position.z))
 	trees.plant(terrain.data, veg, ui.environment.env, near)
-
-
-# --- Map layers --------------------------------------------------------------
-
-func _layers_wanted() -> bool:
-	return not _layers_path.is_empty() and terrain.data != null and not terrain.data.geo.is_empty()
-
-
-## Reads the layers for this map off the main thread. Slow for a big state.
-func _load_layers() -> void:
-	if not _layers_wanted():
-		ui.layers.show_layers(null, "Map layers need a map from real elevation data. Load one first, then open them again.")
-		return
-	if _layers_task != -1:
-		_layers_queued = true
-		return
-	var path := _layers_path
-	var t := terrain.data
-	_use_layers(null, "Reading map layers...")
-	_layers_task = WorkerThreadPool.add_task(func() -> void:
-		var result := MapLayers.load(path, t)
-		_layers_loaded.call_deferred(result, t))
-
-
-func _layers_loaded(result: Dictionary, t: TerrainData) -> void:
-	WorkerThreadPool.wait_for_task_completion(_layers_task)
-	_layers_task = -1
-	if _layers_queued or t != terrain.data:  # asked again, or the map changed meanwhile
-		_layers_queued = false
-		_load_layers()
-		return
-	if result.has("error"):
-		_use_layers(null, result["error"])
-	else:
-		_use_layers(result["layers"], "")
-	if not _simulate_after_layers.is_empty():
-		var saved := _simulate_after_layers
-		_simulate_after_layers = {}
-		_repeat_simulation(saved)
-	_save()
-
-
-## Puts the layers on the map and their buildings into the calculations.
-func _use_layers(m: MapLayers, note: String) -> void:
-	var had := map_layers != null and map_layers.building_count() > 0
-	map_layers = m
-	buildings.clear(m)
-	ui.layers.show_layers(m, note, _layers_shown)
-	ui.environment.show_buildings(m.building_count() if m != null else -1)
-	var has := m != null and m.building_count() > 0
-	if terrain.data != null:
-		terrain.data.buildings = m.building_grid if has else PackedByteArray()
-	if has:
-		terrain.material.set_shader_parameter(&"building_map", ImageTexture.create_from_image(m.building_image(BUILDING_MAP_PX)))
-	else:
-		terrain.material.set_shader_parameter(&"building_map", null)
-	if (had or has) and ui.environment.env.buildings != EnvSettings.BuildingUse.BUILDINGS_OFF:
-		_mark_stale()
-	_show_layers()
-
-
-func _show_layers() -> void:
-	var on := map_layers != null and map_layers.building_count() > 0 and ui.layers.is_shown(MapLayers.Kind.BUILDINGS)
-	terrain.set_overlay(&"show_buildings", on)
-	_solid_buildings = on and ui.layers.solid_buildings
-	if not _solid_buildings:
-		buildings.visible = false
-	ui.overlay.queue_redraw()
-
-
-func _on_place_action(place: Dictionary, action: StringName) -> void:
-	var at: Vector2 = place["at"]
-	match action:
-		&"go":
-			camera.look_at_spot(at.x, at.y)
-		&"pin":
-			var ll := terrain.data.to_lat_lon(at.x, at.y)
-			pins.append({"name": place["name"], "lat": ll.x, "lon": ll.y})
-			_refresh_pins()
-			_save()
-		&"person":
-			add_person(at.x, at.y)
-		&"repeater":
-			add_repeater(at.x, at.y)
-
-
-## What is under the cursor in the map layers that show: areas, smallest first
-## within each layer, and the building there.
-func _layers_text(x: float, z: float) -> String:
-	if map_layers == null:
-		return ""
-	var inside: Array[Dictionary] = []
-	var building := ""
-	for k in map_layers.layer_count():
-		if not ui.layers.shown[k]:
-			continue
-		var kind: int = map_layers.layer_info(k)["kind"]
-		if kind == MapLayers.Kind.AREAS:
-			var area := map_layers.area_at(k, x, z)
-			if not area.is_empty():
-				inside.append(area)
-		elif kind == MapLayers.Kind.BUILDINGS:
-			var b := map_layers.building_at(x, z)
-			if not b.is_empty():
-				building = "\n%s building, %s tall (%s)" % [b["use"], Units.feet(b["height_m"]), "measured" if b["measured"] else "estimated"]
-	inside.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["box"].get_area() < b["box"].get_area())  # city, county, state
-	var names := PackedStringArray(inside.map(func(a: Dictionary) -> String: return a["name"]))
-	return ("\nIn " + ", ".join(names) if not names.is_empty() else "") + building
 
 
 # --- GPS pins ---------------------------------------------------------------
@@ -890,12 +745,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			select(_press_person, true)
 		else:
 			var k := ui.overlay.link_at(event.position)
-			var place := ui.overlay.place_at(event.position) if k < 0 else {}
 			if k >= 0:
 				ui.results.show()
 				ui.results.select(k)
-			elif not place.is_empty():
-				ui.layers.open_menu(place, ui.overlay.get_screen_position() + event.position)
 
 
 # Dragging is followed here so it carries on over panels and always ends.
@@ -1372,25 +1224,9 @@ func _refresh_beams() -> void:
 func _process(delta: float) -> void:
 	if _task != -1:
 		_show_loading()
-	if _layers_task != -1:
-		ui.layers.set_note("Reading map layers... %d%%" % roundi(MapLayers.progress() * 100.0))
-	if _solid_buildings:
-		_follow_with_buildings()
 	_poll_simulation()
 	if walker.view != FirstPersonController.View.OFF:
 		_update_live(delta)
-
-
-## Solid buildings around what is looked at: like Terrain._process().
-func _follow_with_buildings() -> void:
-	var view := get_viewport().get_camera_3d()
-	if view == null:
-		return
-	if view is OrbitCamera:
-		buildings.follow(Vector2(camera.pivot.x, camera.pivot.z), camera.distance)
-	else:
-		var at := view.global_position
-		buildings.follow(Vector2(at.x, at.z), maxf(at.y - terrain.data.get_height(at.x, at.z), 150.0))
 
 
 ## Re-reads the links from the walking person to everyone else, off the main
@@ -1439,13 +1275,13 @@ func _physics_process(_delta: float) -> void:
 	elif not terrain.data.geo.is_empty():
 		var ll := terrain.data.to_lat_lon(hit.x, hit.z)
 		text += "  (%.4f, %.4f)" % [ll.x, ll.y]
-	ui.set_cursor_text(text + _layers_text(hit.x, hit.z))
+	ui.set_cursor_text(text)
 
 
 func _exit_tree() -> void:
 	if _running != null:
 		_running.cancel()
 		_running_reach.cancel()
-	for task in [_task, _link_task, _live_task, _layers_task]:
+	for task in [_task, _link_task, _live_task]:
 		if task != -1:
 			WorkerThreadPool.wait_for_task_completion(task)

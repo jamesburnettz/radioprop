@@ -19,18 +19,6 @@ All notable changes to RadioProp are listed here. The format follows
 - `--selfcheck` uses practice terrain.
 
 ### Added
-- Map layers from the USGS National Map: boundaries (state, counties, cities,
-  census places and divisions, parks, tribal areas, congressional districts),
-  named places (fire and EMS, police, hospitals, schools, government buildings,
-  recreation, cemeteries) and building footprints with heights. Convert a state
-  once with `tools/map_layers.py`, then open it on the Terrain tab. Each layer
-  can be shown or hidden on the View tab; places can be found by name, clicked
-  to drop a pin or a station, and are named under the cursor. Buildings shade
-  the ground and stand up in 3D close in.
-- *Area > Buildings*: building cover within 1,000 ft of an antenna sets its
-  surroundings, and tall buildings in the way of a path cost knife-edge
-  diffraction loss (ITU-R P.526). Both show in the link budget and the profile;
-  the CSV export gains a `buildings_db` column.
 - Ground elevation beside station tags and GPS pins, and at a hill that blocks a
   link, whose red cross now sits in a warning triangle. *View > Elevations on
   tags and obstructions* turns the numbers off.
