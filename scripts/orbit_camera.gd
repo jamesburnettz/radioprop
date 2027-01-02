@@ -24,6 +24,12 @@ var pitch := deg_to_rad(-38.0)  ## Negative = looking down.
 var distance := 1000.0
 var top_down := false
 
+# How fast the map answers, set on the View tab. 1 = as usual, 0 = not at all.
+var look_speed := 1.0
+var wheel_speed := 1.0
+var swipe_speed := 1.0
+var pinch_speed := 1.0
+
 ## Turns the map clockwise by itself.
 var spinning := false:
 	set(on):
@@ -118,15 +124,15 @@ func _unhandled_input(event: InputEvent) -> void:
 			MOUSE_BUTTON_RIGHT:
 				_orbiting = not top_down
 			MOUSE_BUTTON_WHEEL_UP:
-				_zoom(ZOOM_STEP, event.position)
+				_zoom(pow(ZOOM_STEP, wheel_speed), event.position)
 			MOUSE_BUTTON_WHEEL_DOWN:
-				_zoom(1.0 / ZOOM_STEP, event.position)
+				_zoom(pow(ZOOM_STEP, -wheel_speed), event.position)
 	# A Mac trackpad (or Magic Mouse) sends gestures, not wheel clicks.
 	elif event is InputEventMagnifyGesture and event.factor > 0.0:
-		_zoom(1.0 / event.factor, event.position)  # pinching out (factor > 1) moves in
+		_zoom(pow(event.factor, -pinch_speed), event.position)  # pinching out (factor > 1) moves in
 	elif event is InputEventPanGesture and absf(event.delta.y) > absf(event.delta.x):
 		# Scrolling up gives a negative delta, as a wheel turned up: move in.
-		_zoom(pow(ZOOM_STEP, clampf(-event.delta.y, -3.0, 3.0) * SWIPE_ZOOM), event.position)
+		_zoom(pow(ZOOM_STEP, clampf(-event.delta.y, -3.0, 3.0) * SWIPE_ZOOM * swipe_speed), event.position)
 	elif event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_T:
 			set_top_down(not top_down)
@@ -144,8 +150,8 @@ func _input(event: InputEvent) -> void:
 			_panning = false
 	elif event is InputEventMouseMotion:
 		if _orbiting:
-			yaw = wrapf(yaw - event.relative.x * ORBIT_SPEED, -PI, PI)
-			pitch = clampf(pitch - event.relative.y * ORBIT_SPEED, deg_to_rad(-89.0), deg_to_rad(-3.0))
+			yaw = wrapf(yaw - event.relative.x * ORBIT_SPEED * look_speed, -PI, PI)
+			pitch = clampf(pitch - event.relative.y * ORBIT_SPEED * look_speed, deg_to_rad(-89.0), deg_to_rad(-3.0))
 			_apply()
 		elif _panning:
 			var heading := 0.0 if top_down else yaw

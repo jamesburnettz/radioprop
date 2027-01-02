@@ -98,6 +98,7 @@ func _ready() -> void:
 		ui.show_kept_tiles())
 	ui.show_kept_tiles()
 	ui.overlay_toggled.connect(terrain.set_overlay)
+	ui.map_speed_changed.connect(func(what: StringName, speed: float) -> void: camera.set(what, speed))
 	ui.top_down_toggled.connect(camera.set_top_down)
 	ui.reset_view_pressed.connect(camera.frame_map)
 	camera.top_down_changed.connect(ui.set_top_down)

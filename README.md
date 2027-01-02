@@ -172,6 +172,7 @@ applications menu and can be started with `radioprop`.
 | Right-drag | Look around |
 | Wheel | Zoom to the cursor |
 | Pinch, or two-finger scroll up and down (Mac trackpad) | Zoom to the cursor |
+| *View > Mouse* | How fast looking around and zooming go |
 | T, Home | Top-down view, whole map |
 | P | Place stations (Esc stops) |
 | Click a station, drag it, Delete | Select, move, remove it |

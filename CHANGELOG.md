@@ -17,6 +17,8 @@ All notable changes to RadioProp are listed here. The format follows
   antennas, foliage loss, receiver sensitivity and power limit.
 - *Download that area* when a GPS pin is off the map. The pin drops by itself once
   the new map is loaded.
+- *View > Mouse and trackpad*: how fast looking around, the wheel, pinching and
+  two-finger swipes are. Swiping can be turned off.
 
 ### Changed
 - Drag with the left mouse button to pan, in place of the middle one, so a trackpad

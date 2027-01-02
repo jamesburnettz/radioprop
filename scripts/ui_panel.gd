@@ -6,6 +6,7 @@ signal terrain_requested(options: Dictionary)
 signal dem_chosen(json_path: String)
 signal tiles_chosen(paths: PackedStringArray)
 signal overlay_toggled(param: StringName, enabled: bool)
+signal map_speed_changed(what: StringName, speed: float)  ## what: a variable of OrbitCamera.
 signal top_down_toggled(enabled: bool)
 signal spin_pressed
 signal fly_pressed
@@ -447,7 +448,18 @@ func _build_view() -> Control:
 	box.add_child(UiKit.row("Heard on", UiKit.options(["Handheld", "Mobile", "Base"], 0, func(i: int) -> void:
 		receiver_type = i as Regulations.Radio
 		coverage_setup_changed.emit()), "The radio assumed at every square of the map."))
+
+	UiKit.section(box, "Mouse and trackpad" if OS.get_name() == "macOS" else "Mouse")
+	box.add_child(_speed("Looking around: %d%%", 25, 200, &"look_speed", "Dragging the map with the right button."))
+	box.add_child(_speed("Wheel zoom: %d%%", 25, 200, &"wheel_speed", "Each click of a mouse wheel."))
+	if OS.get_name() == "macOS":  # elsewhere a trackpad acts as a wheel
+		box.add_child(_speed("Two-finger swipe zoom: %d%%", 0, 400, &"swipe_speed", "Swiping up or down on a trackpad or Magic Mouse. 0% turns it off."))
+		box.add_child(_speed("Pinch zoom: %d%%", 25, 200, &"pinch_speed", "Pinching on a trackpad."))
 	return box
+
+
+func _speed(caption: String, low: int, high: int, what: StringName, tip: String) -> UiKit.SliderRow:
+	return UiKit.slider(caption, low, high, 25 if low == 0 else 5, 100, func(v: float) -> void: map_speed_changed.emit(what, v / 100.0), tip)
 
 
 func _build_top(root: Control) -> void:
