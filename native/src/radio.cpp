@@ -632,6 +632,7 @@ Ref<EnvSettings> EnvSettings::copy() const {
 	e->refractivity = refractivity;
 	e->climate = climate;
 	e->vehicle_loss_db = vehicle_loss_db;
+	e->buildings = buildings;
 	return e;
 }
 
@@ -728,6 +729,7 @@ Dictionary EnvSettings::limits() {
 	d["refractivity"] = range_of(250, 400);
 	d["climate"] = range_of(1, ItmBridge::kClimates);
 	d["vehicle_loss_db"] = range_of(0, 30);
+	d["buildings"] = range_of(BUILDINGS_OFF, BUILDINGS_ALL);
 	return d;
 }
 
@@ -736,6 +738,10 @@ TypedArray<String> EnvSettings::surroundings_names() {
 }
 
 TypedArray<String> EnvSettings::noise_names() { return strings({ "None (lab conditions)", "Rural", "Suburban", "Urban" }); }
+
+TypedArray<String> EnvSettings::building_use_names() {
+	return strings({ "Not used", "Around antennas", "Around and in the way" });
+}
 
 // Percent (time, location, situation). "50 / 50 / 90" means: at half of the times
 // and half of the spots, with 90% confidence that the model is not being too
@@ -771,6 +777,9 @@ void EnvSettings::_bind_methods() {
 	BIND_ENUM_CONSTANT(NOISE_RURAL);
 	BIND_ENUM_CONSTANT(NOISE_SUBURBAN);
 	BIND_ENUM_CONSTANT(NOISE_URBAN);
+	BIND_ENUM_CONSTANT(BUILDINGS_OFF);
+	BIND_ENUM_CONSTANT(BUILDINGS_AROUND);
+	BIND_ENUM_CONSTANT(BUILDINGS_ALL);
 	BIND(EnvSettings, Variant::INT, band);
 	BIND(EnvSettings, Variant::INT, channel);
 	BIND(EnvSettings, Variant::FLOAT, mhz_2m);
@@ -788,6 +797,7 @@ void EnvSettings::_bind_methods() {
 	BIND(EnvSettings, Variant::FLOAT, refractivity);
 	BIND(EnvSettings, Variant::INT, climate);
 	BIND(EnvSettings, Variant::FLOAT, vehicle_loss_db);
+	BIND(EnvSettings, Variant::INT, buildings);
 	ClassDB::bind_method(D_METHOD("f_mhz"), &EnvSettings::f_mhz);
 	ClassDB::bind_method(D_METHOD("group"), &EnvSettings::group);
 	ClassDB::bind_method(D_METHOD("through_repeater"), &EnvSettings::through_repeater);
@@ -796,6 +806,7 @@ void EnvSettings::_bind_methods() {
 	STATIC(EnvSettings, limits);
 	STATIC(EnvSettings, surroundings_names);
 	STATIC(EnvSettings, noise_names);
+	STATIC(EnvSettings, building_use_names);
 	STATIC(EnvSettings, confidence_presets);
 	STATIC(EnvSettings, strong_db);
 	STATIC(EnvSettings, usable_db);

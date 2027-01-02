@@ -21,6 +21,9 @@ uniform float grid_m = 1609.344;  // one mile; a heavier line every fifth
 uniform sampler2D cover_map : filter_nearest, repeat_disable;
 uniform vec2 map_size = vec2(1.0);
 uniform bool show_cover = true;
+// Building footprints from map layers: height in whole meters, 0 = none.
+uniform sampler2D building_map : filter_nearest, repeat_disable;
+uniform bool show_buildings = false;
 
 // Coverage overlay: signal in dBm and line-of-sight status per grid square.
 uniform int coverage_mode = 0;  // 0 off, 1 signal level, 2 line of sight only
@@ -84,6 +87,12 @@ void fragment() {
 			color = mix(color, vec3(0.62, 0.36, 0.36), 0.75);
 		} else if (kind == 4) {
 			color = vec3(0.20, 0.36, 0.55);
+		}
+	}
+	if (show_buildings) {
+		float h = texture(building_map, ground.xz / map_size + 0.5).r * 255.0;
+		if (h > 0.5) {  // houses pale, taller buildings darker and bluer
+			color = mix(color, mix(vec3(0.80, 0.77, 0.72), vec3(0.30, 0.34, 0.46), smoothstep(4.0, 45.0, h)), 0.7);
 		}
 	}
 

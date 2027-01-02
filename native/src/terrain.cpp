@@ -168,6 +168,13 @@ Dictionary TerrainData::sample_profile(const Vector2 &a, const Vector2 &b, doubl
 	return d;
 }
 
+// Row-by-row index of the sample nearest a world position, clamped to the map.
+int64_t TerrainData::sample_index(double x, double z) const {
+	const int64_t i = clampl((int64_t)std::llround(x / cell_m + (nx - 1) * 0.5), 0, nx - 1);
+	const int64_t j = clampl((int64_t)std::llround(z / cell_m + (nz - 1) * 0.5), 0, nz - 1);
+	return j * nx + i;
+}
+
 // Latitude and longitude of a world position, for real terrain only, as
 // Vector2(latitude, longitude) in degrees.
 Vector2 TerrainData::to_lat_lon(double x, double z) const {
@@ -228,6 +235,8 @@ void TerrainData::_bind_methods() {
 	BIND(TerrainData, Variant::DICTIONARY, geo);
 	BIND(TerrainData, Variant::PACKED_BYTE_ARRAY, landcover);
 	BIND(TerrainData, Variant::ARRAY, outlines);
+	BIND(TerrainData, Variant::PACKED_BYTE_ARRAY, buildings);
+	ClassDB::bind_method(D_METHOD("sample_index", "x", "z"), &TerrainData::sample_index);
 	ClassDB::bind_method(D_METHOD("grid", "i0", "j0", "w", "h", "stride", "scale"), &TerrainData::grid);
 	ClassDB::bind_method(D_METHOD("ray_hit", "from", "direction", "length"), &TerrainData::ray_hit);
 	ClassDB::bind_method(D_METHOD("size_m"), &TerrainData::size_m);

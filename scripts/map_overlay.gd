@@ -1,7 +1,7 @@
 class_name MapOverlay
 extends Control
 ## Flat drawing on top of the 3D view: name tags, link lines, the radio horizon
-## ring, borders, the scale bar and the north arrow. Drawn this way they stay
+## ring, borders, map layers, the scale bar and the north arrow. Drawn this way they stay
 ## readable at any zoom and show through hills.
 
 const MAX_BAR_PX := 220.0
@@ -25,11 +25,17 @@ var show_elevation := true      ## Ground elevation beside tags and pins, and at
 var horizon_receiver_m := 1.4   ## Antenna height assumed at the far end.
 var chosen_link := -1
 var focused := false            ## Show only the chosen link, its people and their bubbles.
+var layers: LayersPanel          ## Map layers and which of them show.
+
+const PLACE_NAMES_MPP := 12.0   ## Places are named when a pixel is at most this many meters.
+const MAX_PLACE_NAMES := 120
+const AREA_NAME_PX := 140.0     ## Areas are named when about this wide on screen.
 
 var _camera: Camera3D
 var _ring := PackedVector3Array()
 var _ring_key := ""
 var _drawn: Array = []          ## What the last drawing depended on.
+var _places: Array[Dictionary] = []  ## Place markers last drawn: "at" (pixels), "layer", "index".
 
 
 ## Draws again only when something moved or was switched. Otherwise the whole
@@ -40,7 +46,7 @@ func _process(_delta: float) -> void:
 	if view == null:
 		return
 	var now := [view.global_transform, view.get_camera_projection(), size, selected, viewer, walking, bottom_inset,
-			stale, show_links, show_horizon, show_borders, show_elevation, horizon_receiver_m, chosen_link, focused]
+			stale, show_links, show_horizon, show_borders, show_elevation, horizon_receiver_m, chosen_link, focused, layers.layers, layers.shown.duplicate(), layers.show_names]
 	for p in people:
 		now.append(p.position)
 	if now != _drawn:
@@ -52,6 +58,9 @@ func _draw() -> void:
 	_camera = get_viewport().get_camera_3d()
 	if _camera == null or orbit == null or orbit.terrain == null or orbit.terrain.data == null:
 		return
+	_places.clear()
+	if layers.layers != null and not walking:
+		_draw_layers()
 	if show_borders and not walking:
 		_draw_borders()
 	if show_horizon and selected != null and not walking:
@@ -87,6 +96,18 @@ func person_at(mouse: Vector2) -> Person:
 			if at.is_finite() and (at + offset).distance_to(mouse) < nearest:
 				nearest = (at + offset).distance_to(mouse)
 				best = p
+	return best
+
+
+## The named place (as MapLayers.feature()) whose marker is under the mouse, or {}.
+func place_at(mouse: Vector2) -> Dictionary:
+	var best := {}
+	var nearest := 10.0
+	for p in _places:
+		var d := mouse.distance_to(p["at"])
+		if d < nearest:
+			nearest = d
+			best = layers.layers.feature(p["layer"], p["index"])
 	return best
 
 
@@ -253,6 +274,53 @@ func _draw_tag(p: Person) -> void:
 	draw_string(get_theme_default_font(), c + Vector2(-15, 5.5), p.config.label, HORIZONTAL_ALIGNMENT_CENTER, 30.0, 15, ink)
 	if show_elevation:
 		_text(c + Vector2(17, 5.5), Units.feet(orbit.terrain.data.get_height(p.position.x, p.position.z)), HORIZONTAL_ALIGNMENT_LEFT, 120.0)
+
+
+## Outlines first, then place markers, then names, so names stay readable.
+func _draw_layers() -> void:
+	var m := layers.layers
+	var view := _camera.get_camera_transform()  # with h_offset, which keeps the map clear of the side panel
+	var lens := _camera.get_camera_projection()
+	var names: Array[Array] = []  # [at, text, color, size]
+	var named_places := orbit.meters_per_pixel() <= PLACE_NAMES_MPP
+	for k in m.layer_count():
+		if not layers.shown[k]:
+			continue
+		var info := m.layer_info(k)
+		var color: Color = info["color"]
+		match info["kind"]:
+			MapLayers.Kind.AREAS, MapLayers.Kind.LINES:
+				var lines := m.screen_lines(k, view, lens, size, 2.0)
+				if lines.size() >= 2:
+					draw_multiline(lines, Color(0, 0, 0, 0.45), 4.0, true)
+					draw_multiline(lines, color, 2.0, true)
+				if info["kind"] == MapLayers.Kind.AREAS and layers.show_names:
+					var found := m.screen_labels(k, view, lens, size, AREA_NAME_PX)
+					for j in found["at"].size():
+						names.append([found["at"][j], found["text"][j], color.lightened(0.35), 15])
+			MapLayers.Kind.POINTS:
+				var found := m.screen_points(k, view, lens, size)
+				var spots: PackedVector2Array = found["at"]
+				for j in spots.size():
+					draw_circle(spots[j], 6.0, Color(0, 0, 0, 0.8), true, -1.0, true)
+					draw_circle(spots[j], 4.5, color, true, -1.0, true)
+					_places.append({"at": spots[j], "layer": k, "index": found["index"][j]})
+				if named_places and spots.size() <= MAX_PLACE_NAMES:
+					for j in spots.size():
+						names.append([spots[j] + Vector2(9, 5), m.feature(k, found["index"][j])["name"], Color.WHITE, 13])
+	var taken: Array[Rect2] = []
+	var font := get_theme_default_font()
+	for n in names:
+		var font_size: int = n[3]
+		var width := font.get_string_size(n[1], HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+		var centered := font_size == 15  # areas are named at their middle
+		var at: Vector2 = n[0] - (Vector2(width * 0.5, 0) if centered else Vector2.ZERO)
+		var box := Rect2(at - Vector2(0, font_size), Vector2(width, font_size + 4))
+		if taken.any(func(r: Rect2) -> bool: return r.intersects(box)):
+			continue
+		taken.append(box)
+		draw_string_outline(font, at, n[1], HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, 5, Color(0, 0, 0, 0.8))
+		draw_string(font, at, n[1], HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, n[2])
 
 
 func _draw_borders() -> void:

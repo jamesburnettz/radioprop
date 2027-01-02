@@ -26,6 +26,10 @@ Ref<LinkBudget> LinkBudget::create(const Ref<TerrainData> &p_terrain, const Ref<
 	b->terrain = p_terrain;
 	b->veg = p_veg;
 	b->env = p_env->copy();
+	if (b->env->buildings != EnvSettings::BUILDINGS_OFF && p_terrain->buildings.size() == p_terrain->nx * p_terrain->nz) {
+		b->buildings = p_terrain->buildings;
+		b->building_obstacles = b->env->buildings == EnvSettings::BUILDINGS_ALL;
+	}
 	b->f_mhz = b->env->f_mhz();
 	b->group = b->env->group();
 	b->duplex = b->env->through_repeater();
@@ -47,7 +51,8 @@ double LinkBudget::confidence_margin() const {
 
 // Everything about the path between two antennas that does not depend on the
 // radios. h_a, h_b: antenna heights above ground. max_points limits the detail.
-void LinkBudget::path(const Vector2 &a, Vector2 b, double h_a, double h_b, int64_t max_points, PathResult &r) const {
+// skip: the buildings left to the surroundings loss (see skip_for()).
+void LinkBudget::path(const Vector2 &a, Vector2 b, double h_a, double h_b, int64_t max_points, PathResult &r, const BuildingSkip &skip) const {
 	const double apart = a.distance_to(b);
 	const double d = maxf(apart, 1.0);
 	if (apart < 1.0) {
@@ -78,6 +83,11 @@ void LinkBudget::path(const Vector2 &a, Vector2 b, double h_a, double h_b, int64
 		basic += weight * itm;
 	}
 	r.vegetation = veg->path_loss(a, b, heights, count, step, h_a, h_b, f_mhz, los.v, env->vegetation, env->stand(), r.vegetation_m);
+	r.building_loss = 0.0;
+	r.buildings.clear();
+	if (!buildings.is_empty()) {
+		r.building_loss = building_loss(a, b, heights, count, step, h_a, h_b, los.v, skip, r.buildings);
+	}
 	r.distance_m = d;
 	r.step_m = step;
 	r.los = los;
@@ -95,13 +105,150 @@ static Dictionary describe(const PathResult &r) {
 	d["basic_loss"] = r.basic_loss;
 	d["vegetation"] = r.vegetation;
 	d["vegetation_m"] = r.vegetation_m;
+	d["building_loss"] = r.building_loss;
+	d["buildings"] = packed(r.buildings.data(), r.buildings.size());
 	return d;
 }
 
-Dictionary LinkBudget::path_bind(const Vector2 &a, const Vector2 &b, double h_a, double h_b, int64_t max_points) const {
+Dictionary LinkBudget::path_bind(const Vector2 &a, const Vector2 &b, double h_a, double h_b, int64_t max_points, double near_a, double near_b, double roofs_m) const {
 	PathResult r;
-	path(a, b, h_a, h_b, max_points, r);
+	BuildingSkip skip;
+	skip.near_a = near_a;
+	skip.near_b = near_b;
+	skip.roofs_m = roofs_m;
+	path(a, b, h_a, h_b, max_points, r, skip);
 	return describe(r);
+}
+
+// --- Buildings -----------------------------------------------------------------
+
+// Height (m) of the building at the nearest sample, 0 for none.
+double LinkBudget::building_at(double x, double z) const {
+	return buildings.is_empty() ? 0.0 : buildings.ptr()[terrain->sample_index(x, z)];
+}
+
+// How built up the land within kTownRadius of a spot is: the share of samples
+// that fall on a building, and those buildings' mean height. About 500 samples
+// are enough, so wide circles skip some.
+BuiltUp LinkBudget::built_up(double x, double z) const {
+	if (buildings.is_empty()) {
+		return BuiltUp();
+	}
+	const int64_t nx = terrain->nx, nz = terrain->nz;
+	const double ci = x / terrain->cell_m + (nx - 1) * 0.5, cj = z / terrain->cell_m + (nz - 1) * 0.5;
+	const double r = kTownRadius / terrain->cell_m;
+	const int64_t stride = maxi(1, (int64_t)(r / 12.0));
+	const uint8_t *grid = buildings.ptr();
+	int64_t all = 0, built = 0;
+	double height = 0.0;
+	for (int64_t j = maxi(0, (int64_t)std::ceil(cj - r)); j <= mini(nz - 1, (int64_t)std::floor(cj + r)); j += stride) {
+		for (int64_t i = maxi(0, (int64_t)std::ceil(ci - r)); i <= mini(nx - 1, (int64_t)std::floor(ci + r)); i += stride) {
+			if ((i - ci) * (i - ci) + (j - cj) * (j - cj) > r * r) {
+				continue;
+			}
+			all++;
+			const uint8_t h = grid[j * nx + i];
+			if (h > 0) {
+				built++;
+				height += h;
+			}
+		}
+	}
+	return classify(all > 0 ? (double)built / all : 0.0, built > 0 ? height / built : 0.0);
+}
+
+// Surroundings from building cover, after the Local Climate Zones of I. Stewart
+// and T. Oke (Bull. Amer. Meteor. Soc. 93, 2012): "sparsely built" has 10-20% of
+// the land under buildings, "open" 20-40% and "compact" 40-70%; "mid-rise" means
+// 10-25 m tall. Compact areas, and open ones of mid-rise height, count as urban;
+// anything from 5% up as suburban. The street loss fades in from 5% to 20% of
+// cover (our simplification), so a few farm buildings are not a town.
+BuiltUp LinkBudget::classify(double share, double height_m) {
+	BuiltUp u;
+	u.share = share;
+	u.height_m = height_m;
+	if (share < 0.05) {
+		u.kind = EnvSettings::OPEN;
+		return u;
+	}
+	u.kind = share >= 0.4 || (share >= 0.2 && height_m >= 10.0) ? EnvSettings::URBAN : EnvSettings::SUBURBAN;
+	u.weight = clampd((share - 0.05) / 0.15, 0.0, 1.0);
+	return u;
+}
+
+static Dictionary built_up_dictionary(const BuiltUp &u) {
+	Dictionary d;
+	d["share"] = u.share;
+	d["height_m"] = u.height_m;
+	d["kind"] = u.kind;
+	d["weight"] = u.weight;
+	return d;
+}
+
+Dictionary LinkBudget::built_up_bind(const Vector2 &at) const { return built_up_dictionary(built_up(at.x, at.y)); }
+Dictionary LinkBudget::classify_bind(double share, double height_m) { return built_up_dictionary(classify(share, height_m)); }
+
+// The roof height (m) that an antenna among the roofs pays the street loss for:
+// the ITU-R P.2108 clutter heights the street loss fades out at, 10 m suburban and
+// 15 m urban. 0 when it pays none, or the buildings are not used.
+double LinkBudget::roofs_around(const StationConfig &s) const {
+	if (buildings.is_empty()) {
+		return 0.0;
+	}
+	if (s.clutter_override) {
+		return s.clutter_db > 0.0 ? 15.0 : 0.0; // the user's own figure stands for the surroundings
+	}
+	double weight;
+	const int64_t kind = surroundings_of(s, weight);
+	if (weight <= 0.0 || EnvSettings::street_loss_db(kind, s.antenna_agl(), f_mhz, 0.0) <= 0.0) {
+		return 0.0;
+	}
+	return kind == EnvSettings::URBAN ? 15.0 : 10.0;
+}
+
+// The street loss stands for the town around a low antenna, which it was measured
+// in. So for such an end the buildings within kTownRadius are left to it, and so
+// are ordinary roofs anywhere on the path: only taller buildings farther out
+// count as being in the way.
+BuildingSkip LinkBudget::skip_for(const StationConfig &a, const StationConfig &b) const {
+	BuildingSkip skip;
+	const double roofs_a = roofs_around(a), roofs_b = roofs_around(b);
+	skip.near_a = roofs_a > 0.0 ? kTownRadius : 0.0;
+	skip.near_b = roofs_b > 0.0 ? kTownRadius : 0.0;
+	skip.roofs_m = maxf(roofs_a, roofs_b);
+	return skip;
+}
+
+// Extra loss from buildings that stick into the path, the way Vegetation counts
+// trees: single knife-edge diffraction (ITU-R P.526) over the building that cuts
+// deepest into the first Fresnel zone, less what the terrain's own worst point
+// already costs. Fills out_heights with the building height at each point.
+double LinkBudget::building_loss(const Vector2 &a, const Vector2 &b, const float *heights, int count, double step_m, double h_a, double h_b,
+		double terrain_v, const BuildingSkip &skip, std::vector<float> &out_heights) const {
+	out_heights.assign(count, 0.0f);
+	const int last = count - 1;
+	if (last < 2) {
+		return 0.0;
+	}
+	const double total = last * step_m;
+	const double y_a = heights[0] + h_a;
+	const double slope = (heights[last] + h_b - y_a) / total;
+	const double two_re = 2.0 * prop::kEffectiveRadius;
+	double lowest = kInf; // clearance over the roofs, in Fresnel radii
+	for (int i = 0; i <= last; i++) {
+		const double h = building_at(mix(a.x, b.x, (double)i / last), mix(a.y, b.y, (double)i / last));
+		out_heights[i] = (float)h;
+		const double d1 = i * step_m, d2 = total - d1;
+		if (h <= skip.roofs_m || i == 0 || i == last || d1 < skip.near_a || d2 < skip.near_b) {
+			continue;
+		}
+		const double over_roof = y_a + slope * d1 - d1 * d2 / two_re - heights[i] - h;
+		lowest = minf(lowest, over_roof / prop::fresnel_radius(d1, d2, f_mhz));
+	}
+	if (!building_obstacles || lowest == kInf) {
+		return 0.0;
+	}
+	return maxf(prop::knife_edge_loss(-std::sqrt(2.0) * lowest) - prop::knife_edge_loss(terrain_v), 0.0);
 }
 
 // Loss from surroundings for the whole path (dB). The published street-level
@@ -114,13 +261,11 @@ double LinkBudget::clutter(const StationConfig &a, const StationConfig &b, doubl
 			enclosed += s->clutter_db;
 			continue;
 		}
-		const int64_t kind = surroundings_of(*s);
-		double loss = EnvSettings::street_loss_db(kind, s->antenna_agl(), f_mhz, d_m / 1000.0);
-		// The published loss is for a whole town. Where the land cover map chose the
-		// surroundings, count only as much as there is town around.
-		if (loss > 0.0 && s->surroundings == EnvSettings::AREA && mapped_town(*s)) {
-			loss *= veg->built_up_share(s->position.x, s->position.y, kTownRadius);
-		}
+		// The published loss is for a whole town. Where buildings or the land cover
+		// map chose the surroundings, count only as much as there is town around.
+		double weight;
+		const int64_t kind = surroundings_of(*s, weight);
+		const double loss = EnvSettings::street_loss_db(kind, s->antenna_agl(), f_mhz, d_m / 1000.0) * weight;
 		street = maxf(street, loss);
 		enclosed += env->enclosure_loss_db(kind);
 	}
@@ -136,10 +281,24 @@ bool LinkBudget::mapped_town(const StationConfig &s) const {
 }
 
 int64_t LinkBudget::surroundings_of(const StationConfig &s) const {
+	double weight;
+	return surroundings_of(s, weight);
+}
+
+// weight: how much of that kind's street loss applies, from how much town there is
+// around. Buildings know best, then real land cover, then the area setting.
+int64_t LinkBudget::surroundings_of(const StationConfig &s, double &weight) const {
+	weight = 1.0;
 	if (s.surroundings != EnvSettings::AREA) {
 		return s.surroundings;
 	}
+	const BuiltUp around = built_up(s.position.x, s.position.y);
+	if (around.kind != EnvSettings::OPEN) {
+		weight = around.weight;
+		return around.kind;
+	}
 	if (mapped_town(s)) { // real land cover knows where the towns are
+		weight = veg->built_up_share(s.position.x, s.position.y, kTownRadius);
 		return veg->cover_at(s.position.x, s.position.y) == Vegetation::URBAN ? EnvSettings::URBAN : EnvSettings::SUBURBAN;
 	}
 	return env->area;
@@ -170,6 +329,7 @@ static const char *dominant_loss(const PathResult &r, double clutter_db, double 
 	} causes[] = {
 		{ r.los.status == LineOfSight::BLOCKED ? "Hills in the way" : "Low antennas", r.basic_loss - r.free_space },
 		{ "Trees", r.vegetation },
+		{ "Buildings in the way", r.building_loss },
 		{ "Buildings or vehicle", clutter_db },
 		{ "Cable and connectors", feed_db },
 	};
@@ -189,12 +349,12 @@ Dictionary LinkBudget::link(const Ref<StationConfig> &p_a, const Ref<StationConf
 	ERR_FAIL_COND_V(p_a.is_null() || p_b.is_null(), Dictionary());
 	const StationConfig &a = **p_a, &b = **p_b;
 	PathResult r;
-	path(a.position, b.position, a.antenna_agl(), b.antenna_agl(), max_points, r);
+	path(a.position, b.position, a.antenna_agl(), b.antenna_agl(), max_points, r, skip_for(a, b));
 	const Vector2 flat = (b.position - a.position).normalized();
 	const double gain_a = a.gain_toward(flat, r.los.angle_a);
 	const double gain_b = b.gain_toward(-flat, r.los.angle_b);
 	const double clutter_db = clutter(a, b, r.distance_m);
-	const double extra = r.vegetation + clutter_db;
+	const double extra = r.vegetation + r.building_loss + clutter_db;
 	const double feed_a = a.feed_loss_db(), feed_b = b.feed_loss_db();
 	const double body_a = a.body_loss(), body_b = b.body_loss();
 	const double tx_a = a.tx_dbm(group), tx_b = b.tx_dbm(group);
@@ -322,12 +482,12 @@ Color LinkBudget::tier_color(double margin) {
 
 // Signal (dBm) from tx at a receiver placed on the map, for the coverage grid.
 float LinkBudget::coverage_point(const StationConfig &tx, const StationConfig &here, int64_t max_points, PathResult &r, int &out_status) const {
-	path(tx.position, here.position, tx.antenna_agl(), here.antenna_agl(), max_points, r);
+	path(tx.position, here.position, tx.antenna_agl(), here.antenna_agl(), max_points, r, skip_for(tx, here));
 	const Vector2 flat = (here.position - tx.position).normalized();
 	out_status = r.los.status;
 	return (float)prop::received(
 			prop::eirp(tx.tx_dbm(group), tx.gain_toward(flat, r.los.angle_a), tx.feed_loss_db(), tx.body_loss()),
-			r.basic_loss, r.vegetation + clutter(tx, here, r.distance_m),
+			r.basic_loss, r.vegetation + r.building_loss + clutter(tx, here, r.distance_m),
 			here.gain_toward(-flat, r.los.angle_b), here.feed_loss_db(), here.body_loss());
 }
 
@@ -349,7 +509,9 @@ void LinkBudget::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("network", "stations", "max_points", "first_only"), &LinkBudget::network, DEFVAL(1500), DEFVAL(false));
 #ifdef RADIOPROP_TEST_API
 	ClassDB::bind_method(D_METHOD("link", "a", "b", "max_points"), &LinkBudget::link, DEFVAL(1500));
-	ClassDB::bind_method(D_METHOD("path", "a", "b", "h_a", "h_b", "max_points"), &LinkBudget::path_bind);
+	ClassDB::bind_method(D_METHOD("path", "a", "b", "h_a", "h_b", "max_points", "near_a", "near_b", "roofs_m"), &LinkBudget::path_bind, DEFVAL(0.0), DEFVAL(0.0), DEFVAL(0.0));
+	ClassDB::bind_method(D_METHOD("built_up", "at"), &LinkBudget::built_up_bind);
+	ClassDB::bind_static_method("LinkBudget", D_METHOD("classify", "share", "height_m"), &LinkBudget::classify_bind);
 	ClassDB::bind_method(D_METHOD("clutter", "a", "b", "d_m"), &LinkBudget::clutter_bind);
 	ClassDB::bind_method(D_METHOD("surroundings_of", "station"), &LinkBudget::surroundings_of_bind);
 #endif
