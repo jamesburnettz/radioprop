@@ -1087,9 +1087,9 @@ func _test_trackpad() -> void:
 	_check(gesture.call(pinch) > 1.15, "pinching in moves out")
 	var scroll := InputEventPanGesture.new()
 	scroll.delta = Vector2(0.0, -1.0)
-	_near(gesture.call(scroll), OrbitCamera.ZOOM_STEP, 0.001, "two fingers up moves in like one wheel click")
+	_near(gesture.call(scroll), pow(OrbitCamera.ZOOM_STEP, OrbitCamera.SWIPE_ZOOM), 0.001, "two fingers up moves in, slower than a wheel click")
 	scroll.delta = Vector2(0.0, 1.0)
-	_near(gesture.call(scroll), 1.0 / OrbitCamera.ZOOM_STEP, 0.001, "two fingers down moves out")
+	_near(gesture.call(scroll), pow(OrbitCamera.ZOOM_STEP, -OrbitCamera.SWIPE_ZOOM), 0.001, "two fingers down moves out")
 	print("Dragging the view")
 	# [turned, slid] by a drag of 50 pixels, and whether moving on after letting go does nothing.
 	var drag := func(button: MouseButton) -> Array:

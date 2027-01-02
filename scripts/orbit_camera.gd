@@ -11,6 +11,7 @@ const GROUND_CLEARANCE := 2.0   ## Keeps the camera above the hills (m).
 const ORBIT_SPEED := 0.006      ## Radians per pixel dragged.
 const SPIN_SPEED := TAU / 60.0   ## Automatic rotation: once around a minute.
 const ZOOM_STEP := 0.85
+const SWIPE_ZOOM := 0.25        ## Wheel clicks for each unit of a two-finger swipe, which sends many.
 const PANEL_WIDTH_PX := 340.0   ## The view is centerd in the space beside the panel.
 
 signal top_down_changed(enabled: bool)
@@ -125,8 +126,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		_zoom(1.0 / event.factor, event.position)  # pinching out (factor > 1) moves in
 	elif event is InputEventPanGesture and absf(event.delta.y) > absf(event.delta.x):
 		# Scrolling up gives a negative delta, as a wheel turned up: move in.
-		# One unit of delta is about one wheel click.
-		_zoom(pow(ZOOM_STEP, clampf(-event.delta.y, -3.0, 3.0)), event.position)
+		_zoom(pow(ZOOM_STEP, clampf(-event.delta.y, -3.0, 3.0) * SWIPE_ZOOM), event.position)
 	elif event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_T:
 			set_top_down(not top_down)
